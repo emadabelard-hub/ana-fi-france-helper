@@ -37,18 +37,11 @@ export type DocumentCoverage = {
   imagePages?: number[];
   /** Pages non exploitables ou non transmises (signalées, jamais ignorées). */
   unreadPages?: number[];
-  /** Images incorporées (Word) trouvées dans le document. */
-  mediaTotal?: number;
-  /** Images incorporées non transmises : couverture partielle, signalée. */
-  untransmittedMedia?: number;
-  /** Structures ambiguës signalées par la lecture locale (fusions, colonnes, repli texte brut). */
-  structureIssues?: string[];
 };
 
 /** Vrai si une partie du document n'a pas pu être transmise. */
 export const isPartiallyCovered = (c?: DocumentCoverage | null): boolean =>
-  !!c && ((Array.isArray(c.unreadPages) && c.unreadPages.length > 0)
-    || (typeof c.untransmittedMedia === "number" && c.untransmittedMedia > 0));
+  !!c && Array.isArray(c.unreadPages) && c.unreadPages.length > 0;
 
 export type DocumentFactsStatus = "completed" | "failed" | "needs_chunking";
 
@@ -69,11 +62,6 @@ export type DocumentFactsResult = {
 export type SingleDocumentAiCall = (doc: ProjectDocument) => Promise<string>;
 
 export class InvalidFactsContractError extends Error {}
-
-export type PermanentRequestCategory = 'REQUEST_SCHEMA_INVALID' | 'MESSAGE_ROLE_INVALID' | 'IMAGE_SOURCE_INVALID';
-export class PermanentDocumentRequestError extends Error {
-  constructor(readonly category: PermanentRequestCategory) { super(`PROVIDER_PERMANENT:${category}`); }
-}
 
 /** Une relance maximum du même document. */
 export const MAX_DOCUMENT_ATTEMPTS = 2;
@@ -228,9 +216,6 @@ export const processSingleDocument = async (
       const { contract, integrity } = validateProjectExtraction(typeof text === "string" ? text : "", doc);
       return { ...base, status: "completed", attempts: attempt, contract, integrity, error: null };
     } catch (e) {
-      if (e instanceof PermanentDocumentRequestError) {
-        return { ...base, status: 'failed', attempts: attempt, contract: null, error: e.message };
-      }
       if (e instanceof DocumentTooLargeError) {
         // Refus de taille confirmé par l'API : aucune relance.
         return { ...base, status: "needs_chunking", attempts: attempt, contract: null,

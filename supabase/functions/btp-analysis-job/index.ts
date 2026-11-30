@@ -7,14 +7,10 @@ import {
   isApiSizeLimitError,
   DocumentTooLargeError,
   RESPONSE_MAX_TOKENS,
-  PermanentDocumentRequestError,
-  type PermanentRequestCategory,
   type ProjectDocument,
 } from '../_shared/btpDocumentSequence.ts';
 import { buildProjectFactsDossier, type ProjectFactsDossier } from '../_shared/btpProjectDossier.ts';
 import { runGlobalAnalysis, type GlobalAnalysisMessages } from '../_shared/btpGlobalAnalysisPrompt.ts';
-import { tracedAnalysisFetch, AttemptJournalError } from '../_shared/btpAnalysisTelemetry.ts';
-import { requireStepCommit, confirmedFailureStatus, safeAnalysisError } from '../_shared/btpAnalysisStepSafety.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -194,7 +190,7 @@ async function handleCreate(req: Request): Promise<Response> {
       .single();
 
     if (error || !data) {
-      console.error('ANALYSIS_CREATE_FAILED', 'docx_quote_batch');
+      console.error('create docx failed', error?.message);
       return json({ error: "Création du job impossible." }, 500);
     }
 
@@ -225,9 +221,6 @@ async function handleCreate(req: Request): Promise<Response> {
       const coverage = c && typeof c === 'object' ? {
         totalPages: Number.isInteger(c.totalPages) ? c.totalPages as number : undefined,
         textPages: nums(c.textPages), imagePages: nums(c.imagePages), unreadPages: nums(c.unreadPages),
-        ...(Number.isInteger(c.mediaTotal) && (c.mediaTotal as number) >= 0 ? { mediaTotal: c.mediaTotal as number } : {}),
-        ...(Number.isInteger(c.untransmittedMedia) && (c.untransmittedMedia as number) >= 0 ? { untransmittedMedia: c.untransmittedMedia as number } : {}),
-        ...(Array.isArray(c.structureIssues) ? { structureIssues: (c.structureIssues as unknown[]).filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 80)).slice(0, 50) } : {}),
       } : undefined;
       if (!fileName) return json({ error: `Document ${i} : nom manquant.` }, 400);
       if (d.unreadable === true) {
@@ -282,7 +275,7 @@ async function handleCreate(req: Request): Promise<Response> {
     .single();
 
   if (error || !data) {
-    console.error('ANALYSIS_CREATE_FAILED', 'persistent_ui_test');
+    console.error('create failed', error?.message);
     return json({ error: "Création du job impossible." }, 500);
   }
 
@@ -293,7 +286,7 @@ async function handleCreate(req: Request): Promise<Response> {
 async function getWorkerToken(db: Db): Promise<string | null> {
   const { data, error } = await db.rpc('get_analysis_worker_token');
   if (error || typeof data !== 'string' || data.length < 16) {
-    console.error('ANALYSIS_WORKER_TOKEN_UNAVAILABLE');
+    console.error('worker token unavailable', error?.message);
     return null;
   }
   return data;
@@ -330,146 +323,17 @@ async function triggerNext(db: Db, jobId: string): Promise<void> {
       body: JSON.stringify({ jobId }),
     });
   } catch (e) {
-    console.log('ANALYSIS_TRIGGER_FAILED', jobId);
+    console.log('trigger_next_failed_ignored', jobId, e instanceof Error ? e.message : String(e));
   }
 }
 
 class TerminalStepError extends Error {}
 
-/** Closed, anchored schema errors only; never return/log a provider message. */
-export function classifyPermanentProviderError(status: number, full: string): PermanentRequestCategory | null {
-  if (status !== 400) return null;
-  let parsed: any;
-  try {
-    parsed = JSON.parse(full);
-    if (typeof parsed?.error?.message === 'string' && !parsed.error.type) parsed = JSON.parse(parsed.error.message);
-  } catch { return null; }
-  if (parsed?.error?.type !== 'invalid_request_error' || typeof parsed.error.message !== 'string') return null;
-  const message = parsed.error.message;
-  if (/^(?:max_tokens|messages|model): Field required$/.test(message)
-    || /^[a-z_][a-z0-9_]*: Extra inputs are not permitted$/.test(message)) return 'REQUEST_SCHEMA_INVALID';
-  if (/^messages\.\d+\.role: Input should be 'user' or 'assistant'$/.test(message)) return 'MESSAGE_ROLE_INVALID';
-  if (/^messages\.\d+\.content\.\d+\.image\.source(?:\.data)?: (?:Could not decode base64 image|Invalid base64 data)$/.test(message)
-    || /^messages\.\d+\.content\.\d+\.image\.source\.media_type: Unsupported media type$/.test(message)) return 'IMAGE_SOURCE_INVALID';
-  return null;
-}
-
-function sameSavedValue(a: unknown, b: unknown): boolean {
-  // Compare the JSON actually sent to persistence, not optional in-memory keys.
-  // Missing/non-serializable roots cannot prove that a result was saved.
-  try {
-    const leftJson = JSON.stringify(a), rightJson = JSON.stringify(b);
-    if (leftJson === undefined || rightJson === undefined) return false;
-    const equal = (left: unknown, right: unknown): boolean => {
-      if (left === right) return true;
-      if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false;
-      const l = left as Record<string, unknown>, r = right as Record<string, unknown>;
-      const keys = Object.keys(l);
-      return keys.length === Object.keys(r).length && keys.every(k => Object.prototype.hasOwnProperty.call(r, k) && equal(l[k], r[k]));
-    };
-    return equal(JSON.parse(leftJson), JSON.parse(rightJson));
-  } catch { return false; }
-}
-
-/** Only recognized connection/availability/transaction failures are retried. */
-function temporarySaveError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const e = error as { code?: string; message?: string };
-  return ['PGRST000', 'PGRST001', 'PGRST002', '08000', '08003', '08006', '53300', '57P01', '57P02', '57P03', '40001', '40P01'].includes(e.code ?? '')
-    || /^TypeError: (?:fetch failed|Failed to fetch)$/.test(e.message ?? '');
-}
-
-/** Retry this write, not its producer. Reconciliation never trusts false/null. */
-async function recoverProjectSave(
-  write: () => PromiseLike<{ data: unknown; error: unknown }>,
-  reconcile: () => Promise<{ saved: boolean; owned: boolean }>,
-): Promise<{ data: unknown; error: unknown }> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let result: { data: unknown; error: unknown };
-    try { result = await write(); } catch (error) { result = { data: null, error }; }
-    if (!result.error && result.data === true) return result;
-    let state: { saved: boolean; owned: boolean };
-    try { state = await reconcile(); } catch { return result; }
-    if (state.saved) return { data: true, error: null }; // Independent, exact read-back confirmation.
-    if (!state.owned || !temporarySaveError(result.error) || attempt === 2) return result;
-    await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 250 : 750));
-  }
-  return { data: false, error: null };
-}
-
-async function readProjectOwner(db: Db, jobId: string, owner: string) {
-  const r = await db.from('btp_analysis_jobs').select('status, payload, step_results').eq('id', jobId).maybeSingle();
-  if (r.error || !r.data) throw new Error('Save reconciliation unavailable.');
-  return { job: r.data, owned: r.data.status === 'running' && r.data.payload?.lease_owner === owner };
-}
-
-async function commitProjectResponse(db: Db, jobId: string, owner: string, step: string, args: Record<string, unknown>): Promise<{ status: string; trigger: boolean }> {
-  let readBackStatus: string | undefined;
-  const result = await recoverProjectSave(() => db.rpc('commit_analysis_step', args), async () => {
-    const { job, owned } = await readProjectOwner(db, jobId, owner);
-    const attempt = await db.from('btp_analysis_attempts').select('status').eq('job_id', jobId).eq('worker_id', owner).eq('step', step).maybeSingle();
-    if (attempt.error) throw new Error('Save reconciliation unavailable.');
-    const saved = attempt.data?.status === 'saved' && sameSavedValue(job.step_results?.[step], args._result);
-    if (saved) readBackStatus = job.status;
-    return { owned: owned && attempt.data?.status === 'running' && !Object.prototype.hasOwnProperty.call(job.step_results ?? {}, step), saved };
-  });
-  requireStepCommit(result);
-  return { status: readBackStatus ?? String(args._status), trigger: readBackStatus === undefined };
-}
-
-/** All persistent-job calls use metadata-only durable traces, including Word batches. */
-async function tracedProviderCall(db: Db, jobId: string, owner: string, step: string, init: RequestInit, recoverResponse = false): Promise<Response> {
-  return tracedAnalysisFetch(init, {
-    async begin(m) {
-      const r = await db.rpc('begin_analysis_call', { _job_id: jobId, _owner: owner, _step: step,
-        _model: m.model, _chars: m.inputChars, _bytes: m.requestBytes, _tokens: m.estimatedTokens });
-      if (r.error) throw new AttemptJournalError('Journal de tentative indisponible.');
-      return typeof r.data === 'string' ? r.data : null;
-    },
-    async record(id, o) {
-      const args = { _call_id: id, _owner: owner, _status: o.status,
-        _duration_ms: o.durationMs, _input_tokens: o.inputTokens ?? null,
-        _output_tokens: o.outputTokens ?? null, _provider_id: o.providerId ?? null, _http_status: o.httpStatus ?? null };
-      const write = () => db.rpc('record_analysis_call', args);
-      const r = recoverResponse && o.status === 'response_received' ? await recoverProjectSave(write, async () => {
-        const { owned } = await readProjectOwner(db, jobId, owner);
-        const call = await db.from('btp_analysis_calls').select('status, duration_ms, input_tokens, output_tokens, provider_request_id, http_status')
-          .eq('id', id).eq('job_id', jobId).eq('worker_id', owner).eq('step', step).maybeSingle();
-        if (call.error || !call.data) throw new Error('Save reconciliation unavailable.');
-        const saved = ['response_received', 'response_saved'].includes(call.data.status)
-          && call.data.duration_ms === o.durationMs && (call.data.input_tokens ?? null) === args._input_tokens
-          && (call.data.output_tokens ?? null) === args._output_tokens && (call.data.provider_request_id ?? null) === args._provider_id
-          && (call.data.http_status ?? null) === args._http_status;
-        return { owned: owned && call.data.status === 'call_started', saved };
-      }) : await write();
-      return !r.error && r.data === true;
-    },
-  }, anthropicCompatFetch);
-}
-
-/** Failure is reported as persisted only after the database explicitly confirms it. */
-async function reportFailedStep(db: Db, jobId: string, owner: string, step: string, error: unknown): Promise<Response> {
-  const safe = safeAnalysisError(error);
-  console.error('analysis_step_failed', JSON.stringify({ jobId, step, code: safe.code }));
-  try {
-    const outcome = await db.rpc('fail_analysis_step', {
-      _job_id: jobId, _owner: owner, _message: safe.message,
-      _terminal: error instanceof TerminalStepError || error instanceof AttemptJournalError,
-    });
-    const status = confirmedFailureStatus(outcome);
-    if (status === 'queued') triggerNext(db, jobId).catch(() => {});
-    return json({ jobId, executed: step, status, failureRecorded: true, error: true }, 500);
-  } catch (failure) {
-    console.error('analysis_failure_unconfirmed', JSON.stringify({ jobId, step, code: safeAnalysisError(failure).code }));
-    return json({ jobId, executed: step, status: 'unconfirmed', failureRecorded: false, error: true }, 503);
-  }
-}
-
 /** Un seul petit appel IA déterministe, via le fournisseur déjà utilisé dans le projet. */
 async function runAiTest(jobId: string, owner: string): Promise<{ persistentJobTest: true }> {
   console.log('ai_test:provider_call', JSON.stringify({ jobId, owner, at: new Date().toISOString() }));
 
-  const resp = await tracedProviderCall(admin(), jobId, owner, 'ai_test', {
+  const resp = await anthropicCompatFetch({
     body: JSON.stringify({
       max_tokens: 64,
       temperature: 0,
@@ -484,27 +348,27 @@ async function runAiTest(jobId: string, owner: string): Promise<{ persistentJobT
   });
 
   if (!resp.ok) {
-    await resp.text();
+    const text = (await resp.text()).slice(0, 300);
     if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      throw new TerminalStepError(`IA refus permanent ${resp.status}.`);
+      throw new TerminalStepError(`IA refus permanent ${resp.status}: ${text}`);
     }
-    throw new Error(`IA erreur ${resp.status}.`);
+    throw new Error(`IA erreur ${resp.status}: ${text}`);
   }
 
   const data = await resp.json();
   const raw = data?.choices?.[0]?.message?.content;
   const text = typeof raw === 'string' ? raw.trim() : '';
   const match = text.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error('invalid_contract: Réponse IA non exploitable.');
+  if (!match) throw new Error(`Réponse IA non exploitable: ${text.slice(0, 200)}`);
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(match[0]);
   } catch {
-    throw new Error('invalid_contract: JSON IA invalide.');
+    throw new Error(`JSON IA invalide: ${match[0].slice(0, 200)}`);
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).persistentJobTest !== true) {
-    throw new Error('invalid_contract: Contrat ai_test non respecté.');
+    throw new Error(`Contrat ai_test non respecté: ${match[0].slice(0, 200)}`);
   }
   return { persistentJobTest: true };
 }
@@ -618,7 +482,7 @@ ${JSON.stringify(
 
 Réponds uniquement par { "items": [...] } avec exactement un item par sourceLineIndex reçu.`;
 
-  const resp = await tracedProviderCall(admin(), jobId, owner, `extract:${batchIndex}`, {
+  const resp = await anthropicCompatFetch({
     body: JSON.stringify({
       max_tokens: 16000,
       temperature: 0,
@@ -630,11 +494,11 @@ Réponds uniquement par { "items": [...] } avec exactement un item par sourceLin
   });
 
   if (!resp.ok) {
-    await resp.text();
+    const text = (await resp.text()).slice(0, 300);
     if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      throw new TerminalStepError(`IA refus permanent ${resp.status}.`);
+      throw new TerminalStepError(`IA refus permanent ${resp.status}: ${text}`);
     }
-    throw new Error(`IA erreur ${resp.status}.`);
+    throw new Error(`IA erreur ${resp.status}: ${text}`);
   }
 
   const data = await resp.json();
@@ -767,7 +631,7 @@ async function handleWork(req: Request): Promise<Response> {
   });
 
   if (lockError) {
-    console.error('ANALYSIS_CLAIM_RPC_FAILED', jobId);
+    console.error('lock error', lockError.message);
     return json({ error: 'Verrouillage impossible.' }, 500);
   }
   // PostgREST peut renvoyer un enregistrement composite entièrement nul lorsque la
@@ -835,7 +699,8 @@ async function workDocx(
         _current_step: 'extract:0',
         _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return await finish('prepare', 'queued', 5);
     }
 
@@ -869,7 +734,8 @@ async function workDocx(
         _current_step: nextName,
         _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return await finish(step, 'queued', progress, { items: result.items.length });
     }
 
@@ -884,7 +750,8 @@ async function workDocx(
         _current_step: 'finalize',
         _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return await finish('merge', 'queued', 95);
     }
 
@@ -903,14 +770,36 @@ async function workDocx(
         _status: 'completed',
         _final_report: 'Extraction du devis terminée',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return json({ jobId, executed: 'finalize', status: 'completed', progress: 100 });
     }
 
-    return json({ jobId, skipped: true, reason: 'already_saved' });
+    const { error } = await db
+      .from('btp_analysis_jobs')
+      .update({
+        progress: 100,
+        current_step: 'completed',
+        status: 'completed',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', jobId)
+      .eq('status', 'running');
+    if (error) throw new Error(error.message);
+    return json({ jobId, executed: 'none', status: 'completed', progress: 100 });
   } catch (e) {
     if (heartbeat !== undefined) clearInterval(heartbeat);
-    return await reportFailedStep(db, jobId, owner, step, e);
+    const terminal = e instanceof TerminalStepError;
+    const message = e instanceof Error ? e.message : 'Erreur inconnue';
+    console.error('docx step failed', step, terminal ? '(terminal)' : '(retryable)', message);
+    const { data: newStatus } = await db.rpc('fail_analysis_step', {
+      _job_id: jobId,
+      _owner: owner,
+      _message: message,
+      _terminal: terminal,
+    });
+    if (newStatus === 'queued') triggerNext(db, jobId).catch(() => {});
+    return json({ jobId, executed: step, status: newStatus ?? 'unchanged', error: true }, 500);
   }
 }
 
@@ -926,24 +815,19 @@ export function nextStepProjectDocs(stepResults: Record<string, unknown> | null,
 }
 
 /** Prompt n°2 : UN appel, uniquement le dossier consolidé (aucun document original). */
-async function callGlobalAnalysis(db: Db, jobId: string, owner: string, messages: GlobalAnalysisMessages): Promise<string> {
-  const resp = await tracedProviderCall(db, jobId, owner, 'global_analysis', {
+async function callGlobalAnalysis(messages: GlobalAnalysisMessages): Promise<string> {
+  const resp = await anthropicCompatFetch({
     body: JSON.stringify({ max_tokens: RESPONSE_MAX_TOKENS, temperature: 0, messages }),
-  }, true);
+  });
   if (!resp.ok) {
     const full = await resp.text();
-
+    const t = full.slice(0, 300);
     // 413, ou 400 avec message explicite de taille/contexte uniquement.
-    if (isApiSizeLimitError(resp.status, full)) throw new DocumentTooLargeError(`HTTP ${resp.status}: limite de taille fournisseur.`);
+    if (isApiSizeLimitError(resp.status, full)) throw new DocumentTooLargeError(`HTTP ${resp.status}: ${t}`);
     if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      throw new TerminalStepError(`IA refus permanent ${resp.status}.`);
+      throw new TerminalStepError(`IA refus permanent ${resp.status}: ${t}`);
     }
-    const category = classifyPermanentProviderError(resp.status, full);
-    if (category) {
-      console.log('analysis_provider_permanent', JSON.stringify({ jobId, step: 'global_analysis', http_status: resp.status, category }));
-      throw new TerminalStepError('IA requête permanente refusée.');
-    }
-    throw new Error(`IA erreur ${resp.status}.`);
+    throw new Error(`IA erreur ${resp.status}: ${t}`);
   }
   const data = await resp.json();
   const choice = data?.choices?.[0];
@@ -952,7 +836,7 @@ async function callGlobalAnalysis(db: Db, jobId: string, owner: string, messages
 }
 
 /** Un seul document par appel IA : Prompt n°1 + la seule pièce concernée. */
-async function callFactualForOneDocument(db: Db, jobId: string, owner: string, step: string, doc: ProjectDocument): Promise<string> {
+async function callFactualForOneDocument(doc: ProjectDocument): Promise<string> {
   const parts: any[] = [
     { type: 'text', text: 'EXTRACTION FACTUELLE DEMANDÉE. Relève uniquement les informations explicitement écrites et parfaitement lisibles dans la pièce ci-dessous. Réponds uniquement par le bloc <ANAFYPRO_BTP_FACTS>.' },
     { type: 'text', text: `PIÈCE ORIGINALE (document unique) : ${doc.fileName} (${doc.kind})` },
@@ -960,13 +844,11 @@ async function callFactualForOneDocument(db: Db, jobId: string, owner: string, s
   if (doc.dataUrl) parts.push({ type: 'image_url', image_url: { url: doc.dataUrl } });
   (doc.pageImages ?? []).forEach((url, k) => {
     const page = doc.coverage?.imagePages?.[k];
-    parts.push({ type: 'text', text: doc.kind === 'docx'
-      ? `IMAGE INCORPORÉE (pièce jointe n°${k + 1}) de ${doc.fileName}, repérée dans le texte par son marqueur [Image … pièce jointe n°${k + 1}] :`
-      : `IMAGE DE LA PAGE ${page ?? k + 1} de ${doc.fileName} :` });
+    parts.push({ type: 'text', text: `IMAGE DE LA PAGE ${page ?? k + 1} de ${doc.fileName} :` });
     parts.push({ type: 'image_url', image_url: { url } });
   });
   if (doc.text) parts.push({ type: 'text', text: `CONTENU DU FICHIER ${doc.fileName} :\n${doc.text}` });
-  const resp = await tracedProviderCall(db, jobId, owner, step, {
+  const resp = await anthropicCompatFetch({
     body: JSON.stringify({
       max_tokens: RESPONSE_MAX_TOKENS,
       temperature: 0,
@@ -975,22 +857,17 @@ async function callFactualForOneDocument(db: Db, jobId: string, owner: string, s
         { role: 'user', content: parts },
       ],
     }),
-  }, true);
+  });
   if (!resp.ok) {
     const full = await resp.text();
-
+    const t = full.slice(0, 300);
     if (isApiSizeLimitError(resp.status, full)) {
-      throw new DocumentTooLargeError(`HTTP ${resp.status}: limite de taille fournisseur.`);
+      throw new DocumentTooLargeError(`HTTP ${resp.status}: ${t}`);
     }
     if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      throw new TerminalStepError(`IA refus permanent ${resp.status}.`);
+      throw new TerminalStepError(`IA refus permanent ${resp.status}: ${t}`);
     }
-    const category = classifyPermanentProviderError(resp.status, full);
-    if (category) {
-      console.log('analysis_provider_permanent', JSON.stringify({ jobId, step, http_status: resp.status, category }));
-      throw new PermanentDocumentRequestError(category);
-    }
-    throw new Error(`IA erreur ${resp.status}.`);
+    throw new Error(`IA erreur ${resp.status}: ${t}`);
   }
   const data = await resp.json();
   const choice = data?.choices?.[0];
@@ -1018,30 +895,26 @@ async function workProjectDocs(
         if (hb.data !== true) leaseLost = true;
       }, HEARTBEAT_MS) as unknown as number;
       // Refus permanent (401/402/403) : aucune relance, job en échec terminal.
-      let terminal: Error | null = null;
-      let called = false;
+      let terminal: TerminalStepError | null = null;
       const result = await processSingleDocument(documents[i], async (d) => {
         if (terminal) throw terminal;
-        // A retry is delayed, not an immediate replay. Its durable call budget survives worker loss.
-        if (called) await new Promise(resolve => setTimeout(resolve, HEARTBEAT_MS));
-        called = true;
-        try { return await callFactualForOneDocument(db, jobId, owner, step, d); }
-        catch (e) { if (e instanceof TerminalStepError || e instanceof AttemptJournalError) terminal = e; throw e; }
+        try { return await callFactualForOneDocument(d); }
+        catch (e) { if (e instanceof TerminalStepError) terminal = e; throw e; }
       }, BTP_PROJECT_FACTUAL_EXTRACTION_PROMPT);
-      if (terminal) throw terminal;
-      if (leaseLost) throw new Error(`Lease perdu pendant le document ${i}.`);
-      const failure = result.status === 'failed' ? safeAnalysisError(new Error(result.error ?? '')) : null;
-      const persistedResult = failure ? { ...result, error: failure.message, failure_code: failure.code } : result;
-      console.log('[projectDocs] document', JSON.stringify({ jobId, i, status: result.status, attempts: result.attempts, facts: result.contract?.facts.length ?? 0 }));
-      const progress = Math.round((85 * (i + 1)) / documents.length);
-      const saved = await commitProjectResponse(db, jobId, owner, step, {
-        _job_id: jobId, _owner: owner, _step: step, _result: persistedResult, _progress: progress,
-        _current_step: i + 1 < documents.length ? `doc:${i + 1}` : 'dossier', _status: 'queued',
-      });
       clearInterval(heartbeat);
       heartbeat = undefined;
-      if (saved.trigger) triggerNext(db, jobId).catch(() => {});
-      return json({ jobId, executed: step, status: saved.status, documentStatus: result.status });
+      if (terminal) throw terminal;
+      if (leaseLost) throw new Error(`Lease perdu pendant le document ${i}.`);
+      console.log('[projectDocs] document', JSON.stringify({ jobId, i, status: result.status, attempts: result.attempts, facts: result.contract?.facts.length ?? 0 }));
+      const progress = Math.round((85 * (i + 1)) / documents.length);
+      const ok = await db.rpc('commit_analysis_step', {
+        _job_id: jobId, _owner: owner, _step: step, _result: result, _progress: progress,
+        _current_step: i + 1 < documents.length ? `doc:${i + 1}` : 'dossier', _status: 'queued',
+      });
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+      triggerNext(db, jobId).catch(() => {});
+      return json({ jobId, executed: step, status: 'queued', documentStatus: result.status });
     }
     if (step === 'dossier') {
       // Consolidation déterministe (aucun appel IA) des contrats indépendants.
@@ -1053,75 +926,56 @@ async function workProjectDocs(
         _result: { kind: 'project_facts_dossier', data: { documents: results, dossier } },
         _progress: 90, _current_step: 'global_analysis', _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       triggerNext(db, jobId).catch(() => {});
       return json({ jobId, executed: 'dossier', status: 'queued' });
     }
     if (step === 'global_analysis') {
       const dossier = (stepResults.dossier as any)?.data?.dossier as ProjectFactsDossier;
       if (!dossier?.contract) throw new TerminalStepError('Dossier factuel consolidé absent.');
-      if (!Array.isArray(dossier.contract.facts)) throw new TerminalStepError('Contrat factuel consolidé invalide.');
       heartbeat = setInterval(async () => {
         const hb = await db.rpc('heartbeat_analysis_job', { _job_id: jobId, _owner: owner });
         if (hb.data !== true) leaseLost = true;
       }, HEARTBEAT_MS) as unknown as number;
-      const analysis = dossier.contract.facts.length === 0
-        ? { version: 1, status: 'failed', text: null, factsCount: 0, complete: dossier.complete,
-            missingDocuments: dossier.missingDocuments, error: 'EMPTY_FACTUAL_DOSSIER', failureCode: 'EMPTY_FACTUAL_DOSSIER' }
-        : await runGlobalAnalysis(dossier, messages => callGlobalAnalysis(db, jobId, owner, messages));
+      const analysis = await runGlobalAnalysis(dossier, callGlobalAnalysis);
+      clearInterval(heartbeat);
+      heartbeat = undefined;
       if (leaseLost) throw new Error("Lease perdu pendant l'analyse globale.");
-      const saved = await commitProjectResponse(db, jobId, owner, 'global_analysis', {
+      const ok = await db.rpc('commit_analysis_step', {
         _job_id: jobId, _owner: owner, _step: 'global_analysis',
         _result: { kind: 'project_global_analysis', data: analysis },
         _progress: 97, _current_step: 'finalize', _status: 'queued',
       });
-      clearInterval(heartbeat);
-      heartbeat = undefined;
-      if (saved.trigger) triggerNext(db, jobId).catch(() => {});
-      return json({ jobId, executed: 'global_analysis', status: saved.status });
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+      triggerNext(db, jobId).catch(() => {});
+      return json({ jobId, executed: 'global_analysis', status: 'queued' });
     }
     if (step === 'finalize') {
       // Références seulement : dossier et analyse restent dans deux clés distinctes.
       const dossier = (stepResults.dossier as any)?.data?.dossier as ProjectFactsDossier;
-      const savedAnalysis = (stepResults.global_analysis as any)?.data;
-      const analysisStatus = savedAnalysis?.status ?? null;
-      const hasReport = analysisStatus === 'completed' && typeof savedAnalysis?.text === 'string' && savedAnalysis.text.trim().length > 0;
-      const status = hasReport ? 'completed' : 'completed_without_report';
-      const reason = hasReport ? null : analysisStatus === 'needs_chunking' ? 'GLOBAL_ANALYSIS_TOO_LARGE'
-        : savedAnalysis?.failureCode === 'DOCUMENTARY_RELIABILITY_BLOCKED' ? 'DOCUMENTARY_RELIABILITY_BLOCKED' : 'GLOBAL_ANALYSIS_FAILED';
-      const release = hasReport && savedAnalysis?.release && typeof savedAnalysis.release === 'object'
-        ? { approved: savedAnalysis.release.approved === true, reliability: savedAnalysis.release.reliability ?? null } : null;
+      const analysisStatus = (stepResults.global_analysis as any)?.data?.status ?? null;
       const ok = await db.rpc('commit_analysis_step', {
         _job_id: jobId, _owner: owner, _step: 'final',
-        _result: { kind: 'project_global_analysis_ready', data: { dossierStep: 'dossier', analysisStep: 'global_analysis', complete: dossier?.complete ?? false, analysisStatus, ...(reason ? { reason } : {}), ...(release ? { release } : {}) } },
-        _progress: hasReport ? 100 : 97, _current_step: status, _status: status,
-        _final_report: hasReport ? release && !release.approved ? 'Analyse globale produite — rapport non validé (vérification documentaire insuffisante)'
-          : dossier?.complete ? 'Analyse globale terminée (dossier complet)' : 'Analyse globale terminée (dossier incomplet)' : null,
+        _result: { kind: 'project_global_analysis_ready', data: { dossierStep: 'dossier', analysisStep: 'global_analysis', complete: dossier?.complete ?? false, analysisStatus } },
+        _progress: 100, _current_step: 'completed', _status: 'completed',
+        _final_report: analysisStatus === 'needs_chunking'
+          ? 'Analyse globale non réalisée : dossier consolidé trop volumineux, traitement par portions requis'
+          : dossier?.complete ? 'Analyse globale terminée (dossier complet)' : 'Analyse globale terminée (dossier incomplet)',
       });
-      requireStepCommit(ok);
-      return json({ jobId, executed: 'finalize', status, ...(reason ? { reason } : {}) });
+      if (ok.error) throw new Error(ok.error.message);
+      return json({ jobId, executed: 'finalize', status: 'completed' });
     }
-    return json({ jobId, skipped: true, reason: 'already_saved' });
+    return json({ jobId, executed: 'none', status: 'completed' });
   } catch (e) {
     if (heartbeat !== undefined) clearInterval(heartbeat);
-    const failure = await reportFailedStep(db, jobId, owner, step, e);
-    // Ne change ni les reprises ni la sauvegarde : qualifier uniquement l'arrêt confirmé.
-    const savedReport = (stepResults.global_analysis as any)?.data?.text;
-    if ((step === 'global_analysis' || step === 'finalize') && !(typeof savedReport === 'string' && savedReport.trim().length > 0)) {
-      const outcome = await failure.clone().json();
-      if (outcome.status === 'failed') {
-        const reason = (stepResults.global_analysis as any)?.data?.status === 'needs_chunking' ? 'GLOBAL_ANALYSIS_TOO_LARGE'
-          : step === 'global_analysis' && safeAnalysisError(e).code === 'save_failed' ? 'REPORT_SAVE_FAILED' : 'GLOBAL_ANALYSIS_FAILED';
-        const recorded = await db.from('btp_analysis_jobs')
-          .update({ status: 'completed_without_report', current_step: 'completed_without_report', error_message: reason })
-          .eq('id', jobId).eq('status', 'failed').select('id').maybeSingle();
-        if (recorded.error || recorded.data?.id !== jobId) {
-          return json({ jobId, executed: step, status: 'unconfirmed', failureRecorded: false, error: true }, 503);
-        }
-        return json({ jobId, executed: step, status: 'completed_without_report', reason, failureRecorded: true, error: true }, 500);
-      }
-    }
-    return failure;
+    const message = e instanceof Error ? e.message : 'Erreur inconnue';
+    const { data: newStatus } = await db.rpc('fail_analysis_step', {
+      _job_id: jobId, _owner: owner, _message: message, _terminal: e instanceof TerminalStepError,
+    });
+    if (newStatus === 'queued') triggerNext(db, jobId).catch(() => {});
+    return json({ jobId, executed: step, status: newStatus ?? 'unchanged', error: true }, 500);
   }
 }
 
@@ -1149,7 +1003,8 @@ async function workTest(
         _current_step: 'ai_test',
         _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return json({ jobId, executed: 'prepare', status: 'queued', progress: 30 });
     }
 
@@ -1179,7 +1034,8 @@ async function workTest(
         _current_step: 'finalize',
         _status: 'queued',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return json({ jobId, executed: 'ai_test', status: 'queued', progress: 70 });
     }
 
@@ -1195,15 +1051,36 @@ async function workTest(
         _status: 'completed',
         _final_report: 'Test IA persistant terminé',
       });
-      requireStepCommit(ok);
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       return json({ jobId, executed: 'finalize', status: 'completed', progress: 100 });
     }
 
     // Toutes les étapes sont déjà présentes : clôture sans rien rejouer.
-    return json({ jobId, skipped: true, reason: 'already_saved' });
+    const { error } = await db
+      .from('btp_analysis_jobs')
+      .update({
+        progress: 100,
+        current_step: 'completed',
+        status: 'completed',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', jobId)
+      .eq('status', 'running');
+    if (error) throw new Error(error.message);
+    return json({ jobId, executed: 'none', status: 'completed', progress: 100 });
   } catch (e) {
     if (heartbeat !== undefined) clearInterval(heartbeat);
-    return await reportFailedStep(db, jobId, owner, step, e);
+    const terminal = e instanceof TerminalStepError;
+    const message = e instanceof Error ? e.message : 'Erreur inconnue';
+    console.error('step failed', step, terminal ? '(terminal)' : '(retryable)', message);
+    const { data: newStatus } = await db.rpc('fail_analysis_step', {
+      _job_id: jobId,
+      _owner: owner,
+      _message: message,
+      _terminal: terminal,
+    });
+    return json({ jobId, executed: step, status: newStatus ?? 'unchanged', error: true }, 500);
   }
 }
 

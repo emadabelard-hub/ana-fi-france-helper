@@ -88,7 +88,7 @@ Deno.serve(async (req) => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: 'claude-sonnet-5-5',
         max_tokens: 20000,
         system: SYSTEM_PROMPT,
         messages: [{

@@ -67,7 +67,7 @@ export class InvalidFactsContractError extends Error {}
 export const MAX_DOCUMENT_ATTEMPTS = 2;
 
 // ---------------------------------------------------------------- budget IA
-// Modèle : claude-sonnet-4-5 (voir _shared/anthropic-compat.ts).
+// Modèle : claude-sonnet-5-5 (voir _shared/anthropic-compat.ts).
 /** Fenêtre de contexte du modèle (entrée + sortie), en tokens. */
 export const MODEL_CONTEXT_TOKENS = 200_000;
 /** Espace réservé à la réponse = max_tokens réellement envoyé par le worker. */

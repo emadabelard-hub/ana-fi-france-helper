@@ -24,7 +24,7 @@ async function callGateway({
   systemPrompt: string;
   userPrompt: string;
 }): Promise<string> {
-  // AMÉLIORATION 1: Claude claude-sonnet-4-5 via Anthropic API directe
+  // AMÉLIORATION 1: Claude claude-sonnet-5-5 via Anthropic API directe
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -33,7 +33,7 @@ async function callGateway({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-5",
       max_tokens: 2000,
       system: systemPrompt,
       messages: [

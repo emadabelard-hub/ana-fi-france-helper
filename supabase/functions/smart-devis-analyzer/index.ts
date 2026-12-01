@@ -17,7 +17,7 @@ const corsHeaders = {
 
 // ════════════════════════════════════════════════════════════════════════════
 //  SMART DEVIS ANALYZER — Architecture simple, UN SEUL appel Claude
-//  - analyze_image : 1 appel claude-sonnet-4-5 → items JSON, retour direct
+//  - analyze_image : 1 appel claude-sonnet-5-5 → items JSON, retour direct
 //  - generate_items : passthrough (aucun traitement, items inchangés)
 //  - chat : conservé tel quel (utilisé par la conversation interactive)
 // ════════════════════════════════════════════════════════════════════════════
@@ -95,7 +95,7 @@ async function callClaude(opts: {
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-5",
       max_tokens: 20000,
       system: CLAUDE_SYSTEM_PROMPT,
       messages: [{ role: "user", content: userContent }],

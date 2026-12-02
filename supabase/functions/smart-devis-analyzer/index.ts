@@ -115,11 +115,26 @@ async function callClaude(opts: {
     throw new Error("DEVIS_TOO_LONG");
   }
 
-  const rawText: string = data?.content?.[0]?.text || "";
+  // Concatène tous les blocs texte (le premier bloc peut ne pas être du texte).
+  const rawText: string = Array.isArray(data?.content)
+    ? data.content
+        .filter((b: any) => b?.type === "text" && typeof b?.text === "string")
+        .map((b: any) => b.text)
+        .join("\n")
+    : "";
+  const cleaned = rawText.replace(/```(?:json)?/gi, "");
+  const logRejected = (reason: string) =>
+    console.error(`[claude] ${reason}`, {
+      stop_reason: data?.stop_reason,
+      block_types: Array.isArray(data?.content) ? data.content.map((b: any) => b?.type) : null,
+      length: rawText.length,
+      head: rawText.slice(0, 1500),
+      tail: rawText.slice(-500),
+    });
 
-  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
-    console.error("[claude] no JSON found in response");
+    logRejected("no JSON found in response");
     throw new Error("DEVIS_PARSE_ERROR");
   }
 
@@ -128,6 +143,7 @@ async function callClaude(opts: {
     parsed = JSON.parse(jsonMatch[0]);
   } catch (e) {
     console.error("[claude] parse error:", e);
+    logRejected("JSON.parse failed");
     throw new Error("DEVIS_PARSE_ERROR");
   }
 
@@ -137,6 +153,7 @@ async function callClaude(opts: {
     const code = e instanceof Error ? e.message : "";
     if (code === DOCUMENT_ANALYSIS_ERROR_CODE) throw new Error(DOCUMENT_ANALYSIS_ERROR_CODE);
     console.error("[claude] normalize error:", e);
+    logRejected("normalize failed");
     throw new Error("DEVIS_PARSE_ERROR");
   }
 }

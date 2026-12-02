@@ -109,6 +109,7 @@ async function callClaude(opts: {
   }
 
   const data = await resp.json();
+  console.log("[claude] usage:", { id: data?.id, model: data?.model, stop_reason: data?.stop_reason, input_tokens: data?.usage?.input_tokens, output_tokens: data?.usage?.output_tokens });
 
   if (data?.stop_reason === "max_tokens") {
     console.error("[claude] stop_reason=max_tokens — réponse tronquée, devis partiel refusé");

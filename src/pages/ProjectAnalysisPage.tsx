@@ -87,6 +87,8 @@ const ProjectAnalysisPage = () => {
   const { isRTL } = useLanguage();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const selectionStarted = useRef(false);
+  const [restoring, setRestoring] = useState(() => Boolean(sessionStorage.getItem(JOB_STORAGE_KEY)));
   const [docs, setDocs] = useState<Selected[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -148,14 +150,25 @@ const ProjectAnalysisPage = () => {
 
   // Reprise d'un job en cours (la page peut être quittée sans l'interrompre).
   useEffect(() => {
+    let cancelled = false;
     const saved = sessionStorage.getItem(JOB_STORAGE_KEY);
-    if (!saved) return;
+    if (!saved) { setRestoring(false); return; }
     try {
       const { id, skipped: sk } = JSON.parse(saved);
-      if (Array.isArray(sk)) setSkipped(sk);
-      supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', id).maybeSingle()
-        .then(({ data }) => { if (data) setJob(data as JobRow); });
-    } catch { sessionStorage.removeItem(JOB_STORAGE_KEY); }
+      Promise.resolve(supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', id).maybeSingle())
+        .then(({ data, error }) => {
+          if (cancelled) return;
+          if (error) { console.error('[ProjectAnalysis] reprise', error.message); return; }
+          const active = data?.status === 'queued' || data?.status === 'running';
+          if (data && (active || !selectionStarted.current)) {
+            if (Array.isArray(sk)) setSkipped(sk);
+            setJob(data as JobRow);
+          }
+        })
+        .catch(error => { console.error('[ProjectAnalysis] reprise', error); })
+        .finally(() => { if (!cancelled) setRestoring(false); });
+    } catch { sessionStorage.removeItem(JOB_STORAGE_KEY); setRestoring(false); }
+    return () => { cancelled = true; };
   }, []);
 
   // Polling de l'état réel du job (3 s) tant qu'il n'est pas terminal.
@@ -171,20 +184,21 @@ const ProjectAnalysisPage = () => {
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    e.target.value = '';
+    if (!files.length) return;
+    selectionStarted.current = true;
     let rejected = 0;
     let overflow = false;
-    setDocs(prev => {
-      const next = [...prev];
-      for (const file of files) {
-        const kind = detectKind(file);
-        if (!kind) { rejected++; continue; }
-        if (next.some(d => d.file.name === file.name && d.file.size === file.size)) continue;
-        if (next.length >= MAX_DOCS) { overflow = true; break; }
-        next.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, kind });
-      }
-      return next;
-    });
+    const next = [...docs];
+    for (const file of files) {
+      const kind = detectKind(file);
+      if (!kind) { rejected++; continue; }
+      if (next.some(d => d.file.name === file.name && d.file.size === file.size)) continue;
+      if (next.length >= MAX_DOCS) { overflow = true; continue; }
+      next.push({ id: crypto.randomUUID(), file, kind });
+    }
+    setDocs(next);
+    // Les File sont copiés avant de réarmer le sélecteur (même fichier réimportable).
+    e.target.value = '';
     const msgs: string[] = [];
     if (rejected) msgs.push(T.rejected(rejected));
     if (overflow) msgs.push(T.limit);
@@ -363,7 +377,8 @@ const ProjectAnalysisPage = () => {
         ref={inputRef}
         type="file"
         multiple
-        accept=".pdf,.docx,.jpg,.jpeg,.png,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
+        // Sélecteur natif général : filtrage des formats dans detectKind, pas par le fournisseur mobile.
+        disabled={full || starting || restoring}
         className="hidden"
         onChange={onPick}
       />
@@ -380,10 +395,10 @@ const ProjectAnalysisPage = () => {
         <span className="text-[16px] font-bold text-foreground" dir="ltr" lang="fr">{T.count(docs.length)}</span>
         <button
           onClick={() => inputRef.current?.click()}
-          disabled={full || starting}
+          disabled={full || starting || restoring}
           className="flex items-center gap-1.5 rounded-lg border border-primary/40 bg-background px-3 py-2 text-[14px] font-bold text-primary disabled:opacity-50"
         >
-          <Plus size={16} /> {docs.length ? T.addMore : T.add}
+          {restoring ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} {docs.length ? T.addMore : T.add}
         </button>
       </div>
 
@@ -393,6 +408,7 @@ const ProjectAnalysisPage = () => {
       {docs.length === 0 ? (
         <button
           onClick={() => inputRef.current?.click()}
+          disabled={starting || restoring}
           className="w-full rounded-2xl border-2 border-dashed border-border py-10 text-[15px] text-muted-foreground"
         >
           {T.empty}

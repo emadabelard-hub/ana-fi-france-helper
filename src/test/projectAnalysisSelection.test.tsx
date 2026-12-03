@@ -1,15 +1,18 @@
-import { fireEvent, render, screen, cleanup } from "@testing-library/react";
+import { fireEvent, render, screen, cleanup, act, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import ProjectAnalysisPage from "../pages/ProjectAnalysisPage";
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/contexts/LanguageContext", () => ({ useLanguage: () => ({ isRTL: false }) }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+const { maybeSingle } = vi.hoisted(() => ({ maybeSingle: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {
+  from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }),
+} }));
 vi.mock("@/lib/docxExtractor", () => ({ extractTextFromDocx: vi.fn() }));
 vi.mock("@/lib/pdfIngest", () => ({ ingestPdf: vi.fn(), ingestImage: vi.fn() }));
 vi.mock("@/lib/projectDocumentIngest", () => ({ extractProjectDocx: vi.fn(), ingestProjectPdf: vi.fn() }));
 
-afterEach(() => { cleanup(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.clearAllMocks(); });
 const file = (name: string, type = "") => new File([name], name, { type });
 const pick = (container: HTMLElement, files: File[]) => {
   const input = container.querySelector("input[type=file]");
@@ -18,6 +21,44 @@ const pick = (container: HTMLElement, files: File[]) => {
 };
 
 describe("Sélection de documents du projet", () => {
+  it("conserve Word, PDF et JPEG aux types Android génériques lors d'ajouts et d'annulation", () => {
+    const { container } = render(<ProjectAnalysisPage />);
+    pick(container, [file("chantier.DOCX", "application/octet-stream")]);
+    pick(container, [file("plan.PDF", "application/octet-stream"), file("photo.JPEG")]);
+    pick(container, []);
+    pick(container, [file("chantier.DOCX", "application/octet-stream")]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText("chantier.DOCX")).toBeInTheDocument();
+    expect(screen.getByText("plan.PDF")).toBeInTheDocument();
+    expect(screen.getByText("photo.JPEG")).toBeInTheDocument();
+  });
+  it("un format non pris en charge ne supprime pas les documents déjà sélectionnés", () => {
+    const { container } = render(<ProjectAnalysisPage />);
+    pick(container, [file("plan.pdf")]);
+    pick(container, [file("ancien.doc"), file("photo.jpeg")]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByText("ancien.doc")).toBeNull();
+    expect(screen.getByText("plan.pdf")).toBeInTheDocument();
+  });
+  it("attend la reprise existante avant la sélection, puis conserve les fichiers si aucun job n'existe", async () => {
+    let finish: ((value: { data: null }) => void) | undefined;
+    maybeSingle.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    sessionStorage.setItem("anafypro_project_analysis_job", JSON.stringify({ id: "old" }));
+    const { container } = render(<ProjectAnalysisPage />);
+    expect(screen.getByRole("button", { name: "Ajouter des documents" })).toBeDisabled();
+    await act(async () => { finish?.({ data: null }); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ajouter des documents" })).toBeEnabled());
+    pick(container, [file("plan.pdf"), file("chantier.docx")]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+  it("préserve l'accès à une analyse active sans lancer une nouvelle analyse", async () => {
+    maybeSingle.mockResolvedValueOnce({ data: { id: "active", status: "running", current_step: "doc:0", step_results: {} } });
+    sessionStorage.setItem("anafypro_project_analysis_job", JSON.stringify({ id: "active", count: 2 }));
+    render(<ProjectAnalysisPage />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ajouter des documents" })).toBeNull());
+    expect(sessionStorage.getItem("anafypro_project_analysis_job")).toContain("active");
+    expect(maybeSingle).toHaveBeenCalledTimes(1);
+  });
   it("conserve 20 documents maximum lors d'une sélection multiple puis d'un ajout", () => {
     const { container } = render(<ProjectAnalysisPage />);
     pick(container, Array.from({ length: 18 }, (_, i) => file(`plan${i}.pdf`, "application/pdf")));

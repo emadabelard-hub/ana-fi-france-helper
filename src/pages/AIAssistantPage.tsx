@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { cn } from '@/lib/utils';
-import { ArrowLeft, Send, Sparkles, Mic, ScanLine, MessageSquarePlus, History, X, Trash2, Paperclip, FileText, Loader2, Copy, Check, ChevronDown, ChevronUp, Search, ClipboardList, Building, Layers, Ruler, Package, AlertTriangle, HelpCircle, Percent, Calculator } from 'lucide-react';
+import { ArrowLeft, Send, Sparkles, Mic, ScanLine, MessageSquarePlus, History, X, Trash2, Paperclip, FileText, Loader2, Copy, Check, ChevronDown, ChevronUp, Search, ClipboardList, Building, Layers, Ruler, Package, AlertTriangle, HelpCircle, Percent, Calculator, Building2, FileSearch, Landmark, MessagesSquare } from 'lucide-react';
 import { ingestPdf, ingestImage, dataUrlToBase64 } from '@/lib/pdfIngest';
 import { extractTextFromDocx, extractDocxWithTables, type DocxTable } from '@/lib/docxExtractor';
 import RoomScannerModal from '@/components/scanner/RoomScannerModal';
@@ -2101,6 +2101,8 @@ const AIAssistantPage = () => {
   // imposé par le serveur). Aucun état React ni stockage local ne fait autorité.
   const [docxJob, setDocxJob] = useState<PersistentTestJob | null>(null);
   const [docxJobStarting, setDocxJobStarting] = useState(false);
+  // Masquage local de la notification (aucune donnée supprimée) ; un nouveau job réaffiche.
+  const [dismissedDocxJobId, setDismissedDocxJobId] = useState<string | null>(null);
 
   const fetchLatestDocxJob = useCallback(async (): Promise<PersistentTestJob | null> => {
     const { data, error } = await supabase
@@ -2769,106 +2771,6 @@ const AIAssistantPage = () => {
         </div>
       )}
 
-      {/* Hero banner + entry point: only on welcome screen (no active conversation) */}
-      {messages.length === 0 && (
-        <>
-          <div
-            className="mx-4 mb-6 mt-4 shrink-0 rounded-[16px] text-white flex flex-col items-center justify-center gap-1.5 min-h-[140px] px-4 text-center"
-            style={{ background: 'linear-gradient(90deg, #1E3A8A, #2563EB)' }}
-          >
-            <div className="text-[32px] leading-none">🏗️</div>
-            <h2 className={cn("text-[20px] font-bold leading-tight", isRTL && "font-cairo")}>
-              {isRTL ? t('aiAssistant.welcome.companyBanner.titleAr') : t('aiAssistant.welcome.companyBanner.title')}
-            </h2>
-            <p className={cn("text-[14px] font-medium text-white/80 leading-tight", isRTL && "font-cairo")}>
-              {isRTL ? t('aiAssistant.welcome.companyBanner.subtitleAr') : t('aiAssistant.welcome.companyBanner.subtitle')}
-            </p>
-            <button
-              onClick={() => navigate('/creer-ma-societe')}
-              className={cn("mt-2 bg-white font-bold text-[#1E3A8A] rounded-[25px] px-8 py-3 text-[16px] shadow-lg hover:bg-white/90 transition-colors", isRTL && "font-cairo")}
-            >
-              {isRTL ? t('aiAssistant.welcome.companyBanner.buttonAr') : t('aiAssistant.welcome.companyBanner.button')}
-            </button>
-          </div>
-
-          {/* Entrée : Analyser mon projet (nouveau parcours) */}
-          <div
-            className={cn("mx-4 mb-4 shrink-0 rounded-2xl border border-primary/30 bg-card p-4 shadow-sm", isRTL ? "text-right font-cairo" : "text-left")}
-            dir={isRTL ? 'rtl' : 'ltr'}
-          >
-            <div className="flex items-start gap-3">
-              <div className="text-2xl leading-none shrink-0">📐</div>
-              <div className="flex-1 min-w-0">
-                <h3 className="text-[16px] font-bold text-foreground">{isRTL ? 'حلّل مشروعك' : 'Analyser mon projet'}</h3>
-                <p className="text-[14px] text-muted-foreground mt-1 leading-snug">
-                  {isRTL
-                    ? 'ارفع المخططات، دفتر الشروط، الصور والمستندات للحصول على تحليل منظم لمشروعك.'
-                    : 'Importez vos plans, cahier des charges, photos et documents pour obtenir une analyse structurée de votre projet.'}
-                </p>
-                <button
-                  onClick={() => navigate('/analyser-mon-projet')}
-                  className="mt-3 rounded-xl bg-primary px-4 py-2.5 text-[15px] font-bold text-primary-foreground active:scale-[0.99] transition-transform"
-                >
-                  {isRTL ? 'ابدأ تحليل المشروع' : 'Analyser mon projet'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-
-
-          {isRTL && (
-            /* Entry point: anafypro ترجمة */
-            <button
-              onClick={() => navigate('/anafy-translate')}
-              className="mx-4 mb-4 shrink-0 rounded-2xl border border-primary/30 bg-primary/5 hover:bg-primary/10 active:scale-[0.99] transition-all p-4 text-right font-cairo"
-              dir="rtl"
-            >
-              <div className="flex items-center gap-3 flex-row-reverse">
-                <div className="text-2xl leading-none shrink-0">🌍</div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[15px] font-bold text-foreground">{t('aiAssistant.welcome.translationCard.title')}</div>
-                  <div className="text-[12px] text-muted-foreground mt-0.5">{t('aiAssistant.welcome.translationCard.subtitle')}</div>
-                </div>
-              </div>
-            </button>
-          )}
-        </>
-      )}
-
-
-      {/* Extraction d'un gros devis Word : état réel du job serveur */}
-      {docxJob && (
-        <div className="mx-4 mb-3 shrink-0 rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-1">
-          {(docxJob.status === 'queued' || docxJob.status === 'running') && (
-            <>
-              <div className="text-[14px] font-bold text-foreground">{L.runningTitle}</div>
-              <div className="text-[13px] text-foreground">{docxJob.progress ?? 0} %</div>
-              <div className="text-[12px] text-muted-foreground">{L.runningText}</div>
-            </>
-          )}
-          {docxJob.status === 'completed' && (
-            <>
-              <div className="text-[14px] font-bold text-foreground">
-                {docxJob.final_report || 'Extraction du devis terminée'}
-              </div>
-              <button
-                onClick={() => openDocxJobInSmartDevis(docxJob)}
-                className="mt-1 rounded-lg bg-primary px-3 py-2 text-[13px] font-bold text-primary-foreground active:scale-[0.99]"
-              >
-                Ouvrir dans Devis intelligent
-              </button>
-            </>
-          )}
-          {docxJob.status === 'failed' && (
-            <>
-              <div className="text-[14px] font-bold text-foreground">{L.failedTitle}</div>
-              <div className="text-[12px] text-muted-foreground">{docxJob.error_message}</div>
-            </>
-          )}
-        </div>
-      )}
-
       {/* TEMPORAIRE (Phase 3) : test du job persistant — mode technique uniquement */}
       {techMode && (
         <div className="mx-4 mb-3 shrink-0 rounded-xl border border-border bg-muted/40 p-3 space-y-2">
@@ -2914,9 +2816,99 @@ const AIAssistantPage = () => {
       )}
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-6">
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
         {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-center opacity-60">
+          <div className="space-y-4" dir={isRTL ? 'rtl' : 'ltr'}>
+            {/* En-tête شبيك لبيك */}
+            <div className="flex flex-col items-center text-center">
+              <div className="flex items-center gap-2">
+                <MessagesSquare size={30} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                <h2 className={cn("text-[24px] font-extrabold text-[#1E3A8A] dark:text-blue-200 leading-tight", isRTL && "font-cairo")}>
+                  شبيك لبيك
+                </h2>
+              </div>
+              <div className="mt-1 flex items-center gap-2 text-[12px] font-semibold tracking-[0.2em] text-muted-foreground" dir="ltr">
+                <span className="h-px w-8 bg-border" />ANAFYPRO<span className="h-px w-8 bg-border" />
+              </div>
+            </div>
+
+            {/* Trois raccourcis côte à côte */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <button
+                onClick={() => navigate('/creer-ma-societe')}
+                className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-blue-50 border border-blue-100 dark:bg-blue-950/40 dark:border-blue-900 px-2 py-3 min-h-[96px] active:scale-[0.98] transition-transform"
+              >
+                <Building2 size={28} className="text-blue-600 dark:text-blue-400" />
+                <span className={cn("text-[14px] font-bold leading-tight text-foreground text-center", isRTL && "font-cairo")}>
+                  {isRTL ? 'إنشاء شركة' : 'Créer ma société'}
+                </span>
+              </button>
+              <button
+                onClick={() => navigate('/analyser-mon-projet')}
+                className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-amber-50 border border-amber-100 dark:bg-amber-950/40 dark:border-amber-900 px-2 py-3 min-h-[96px] active:scale-[0.98] transition-transform"
+              >
+                <FileSearch size={28} className="text-amber-600 dark:text-amber-400" />
+                <span className={cn("text-[14px] font-bold leading-tight text-foreground text-center", isRTL && "font-cairo")}>
+                  {isRTL ? 'حلّل مشروعك' : 'Analyser mon projet'}
+                </span>
+              </button>
+              <button
+                onClick={() => navigate('/anafy-translate')}
+                className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-emerald-50 border border-emerald-100 dark:bg-emerald-950/40 dark:border-emerald-900 px-2 py-3 min-h-[96px] active:scale-[0.98] transition-transform"
+              >
+                <Landmark size={28} className="text-blue-800 dark:text-emerald-300" />
+                <span className={cn("text-[14px] font-bold leading-tight text-foreground text-center", isRTL && "font-cairo")}>
+                  {isRTL ? 'المواقع الحكومية الفرنسية بالعربي' : 'Démarches & sites officiels'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Extraction d'un gros devis Word : état réel du job serveur */}
+        {docxJob && dismissedDocxJobId !== docxJob.id && (
+          <div className={cn("relative rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-1", docxJob.status !== 'queued' && docxJob.status !== 'running' && (isRTL ? "pl-11" : "pr-11"))}>
+            {docxJob.status !== 'queued' && docxJob.status !== 'running' && (
+              <button
+                type="button"
+                onClick={() => setDismissedDocxJobId(docxJob.id)}
+                aria-label={isRTL ? 'إغلاق' : 'Fermer'}
+                className={cn("absolute top-2 w-8 h-8 rounded-full border border-border bg-card flex items-center justify-center text-foreground", isRTL ? "left-2" : "right-2")}
+              >
+                <X size={16} />
+              </button>
+            )}
+            {(docxJob.status === 'queued' || docxJob.status === 'running') && (
+              <>
+                <div className="text-[14px] font-bold text-foreground">{L.runningTitle}</div>
+                <div className="text-[13px] text-foreground">{docxJob.progress ?? 0} %</div>
+                <div className="text-[12px] text-muted-foreground">{L.runningText}</div>
+              </>
+            )}
+            {docxJob.status === 'completed' && (
+              <>
+                <div className="text-[14px] font-bold text-foreground">
+                  {docxJob.final_report || 'Extraction du devis terminée'}
+                </div>
+                <button
+                  onClick={() => openDocxJobInSmartDevis(docxJob)}
+                  className="mt-1 rounded-lg bg-primary px-3 py-2 text-[13px] font-bold text-primary-foreground active:scale-[0.99]"
+                >
+                  Ouvrir dans Devis intelligent
+                </button>
+              </>
+            )}
+            {docxJob.status === 'failed' && (
+              <>
+                <div className="text-[14px] font-bold text-foreground">{L.failedTitle}</div>
+                <div className="text-[12px] text-muted-foreground">{docxJob.error_message}</div>
+              </>
+            )}
+          </div>
+        )}
+
+        {messages.length === 0 && (
+          <div className="flex flex-col items-center justify-center text-center">
             <Sparkles size={40} className="text-primary mb-4" />
             <p className={cn("text-muted-foreground text-lg font-bold", isRTL && "font-cairo")}>
               {t('aiAssistant.welcome.greeting').replace('{name}', userInfo?.name || (isRTL ? 'فندم' : ''))}

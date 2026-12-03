@@ -233,6 +233,9 @@ export async function anthropicCompatFetch(init: RequestInit): Promise<Response>
 
   if (!resp.ok) {
     const text = await resp.text();
+    let errType: string | undefined;
+    try { errType = JSON.parse(text)?.error?.type; } catch { errType = undefined; }
+    console.log(`[ai-usage] provider=anthropic status=${resp.status} error_type=${errType ?? "unknown"}`);
     console.error("Anthropic error", resp.status, text);
     return new Response(JSON.stringify({ error: { message: text } }), { status: resp.status, headers: { "Content-Type": "application/json" } });
   }
@@ -245,6 +248,7 @@ export async function anthropicCompatFetch(init: RequestInit): Promise<Response>
   }
 
   const json = await resp.json();
+  console.log(`[ai-usage] provider=anthropic id=${json?.id} model=${json?.model} stop_reason=${json?.stop_reason} input_tokens=${json?.usage?.input_tokens} output_tokens=${json?.usage?.output_tokens} status=${resp.status}`);
   return new Response(JSON.stringify(anthropicToOpenAI(json)), {
     status: 200,
     headers: { "Content-Type": "application/json" },

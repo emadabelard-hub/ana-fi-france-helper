@@ -14,3 +14,8 @@
 - [x] Retirer le filtre natif et conserver la validation locale des formats et la limite de 20 fichiers.
 - [x] Sécuriser les ajouts, l’annulation et la reprise d’une analyse enregistrée.
 - [x] Vérifier les régressions (6 tests) et l’ajout de Word, PDF et JPEG sur navigateur aux formats Android/iPhone/PC sans appel IA ; sélecteurs natifs sur appareils physiques non vérifiés.
+
+# Paramètre Claude refusé
+- [x] Omettre uniquement `temperature` pour `claude-sonnet-5-5` dans le connecteur partagé.
+- [x] Vérifier la requête avec un appel simulé local, sans IA (1 test réussi).
+- [x] Redéployer uniquement `btp-analysis-job`, sans relancer d’analyse (succès confirmé).

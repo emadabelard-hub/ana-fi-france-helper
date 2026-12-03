@@ -80,7 +80,7 @@ function openaiToAnthropic(body: AnyObj): AnyObj {
     messages: out,
   };
   if (systemParts.length) anth.system = systemParts.join("\n\n");
-  if (body.temperature != null) anth.temperature = body.temperature;
+  if (ANTHROPIC_MODEL !== "claude-sonnet-5-5" && body.temperature != null) anth.temperature = body.temperature;
   if (body.top_p != null) anth.top_p = body.top_p;
   if (body.stop) anth.stop_sequences = Array.isArray(body.stop) ? body.stop : [body.stop];
   if (body.stream) anth.stream = true;

@@ -122,7 +122,14 @@ Deno.serve(async (req) => {
       });
     }
 
-    const text: string = data?.content?.[0]?.text ?? '';
+    console.log('[scan-devis-document] usage:', { id: data?.id, model: data?.model, stop_reason: data?.stop_reason, input_tokens: data?.usage?.input_tokens, output_tokens: data?.usage?.output_tokens, block_types: Array.isArray(data?.content) ? data.content.map((b: any) => b?.type) : [] });
+    const text: string = (Array.isArray(data?.content) ? data.content : [])
+      .filter((b: any) => b?.type === 'text' && typeof b.text === 'string')
+      .map((b: any) => b.text)
+      .join('')
+      .replace(/^\s*```(?:json)?\s*/i, '')
+      .replace(/\s*```\s*$/, '')
+      .trim();
     console.log('[scan-devis-document] raw text length:', text.length);
 
     let parsed: any = null;

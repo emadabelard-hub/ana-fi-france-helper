@@ -9,6 +9,13 @@ import { extractProjectDocx, ingestProjectPdf } from '@/lib/projectDocumentInges
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ProjectReportDiagnostics from '@/components/assistant/ProjectReportDiagnostics';
+import {
+  clearProjectAnalysisSelection,
+  loadProjectAnalysisSelection,
+  saveProjectAnalysisSelection,
+  type ProjectAnalysisDocumentKind,
+  type StoredProjectAnalysisDocument,
+} from '@/lib/projectAnalysisSelectionStorage';
 import type { GlobalAnalysisAudit } from '../../supabase/functions/_shared/btpGlobalAnalysisAudit';
 import type { ProjectFactsDossier } from '../../supabase/functions/_shared/btpProjectDossier';
 
@@ -18,7 +25,7 @@ import type { ProjectFactsDossier } from '../../supabase/functions/_shared/btpPr
 const MAX_DOCS = 20;
 const JOB_STORAGE_KEY = 'anafypro_project_analysis_job';
 const JOB_FIELDS = 'id, status, current_step, progress, step_results';
-type Kind = 'pdf' | 'docx' | 'jpeg' | 'png';
+type Kind = ProjectAnalysisDocumentKind;
 
 const EXT_KIND: Record<string, Kind> = { pdf: 'pdf', docx: 'docx', jpg: 'jpeg', jpeg: 'jpeg', png: 'png' };
 const MIME_KIND: Record<string, Kind> = {
@@ -35,7 +42,7 @@ function detectKind(file: File): Kind | null {
   return EXT_KIND[ext] ?? null;
 }
 
-interface Selected { id: string; file: File; kind: Kind }
+type Selected = StoredProjectAnalysisDocument;
 type JobRow = { id: string; status: string; current_step: string | null; progress: number | null; step_results: Record<string, any> | null };
 type ServerDoc = {
   fileName: string; kind: 'pdf' | 'docx' | 'image' | 'text'; text?: string; dataUrl?: string;
@@ -88,7 +95,7 @@ const ProjectAnalysisPage = () => {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
   const selectionStarted = useRef(false);
-  const [restoring, setRestoring] = useState(() => Boolean(sessionStorage.getItem(JOB_STORAGE_KEY)));
+  const [restoring, setRestoring] = useState(true);
   const [docs, setDocs] = useState<Selected[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -151,26 +158,46 @@ const ProjectAnalysisPage = () => {
         auditNotice: (unknown: number, unreferenced: number) => `Contrôle des références : ${unknown} référence(s) inconnue(s), ${unreferenced} fait(s) sans citation dans le rapport. Le rapport n’a pas été modifié. Une citation absente ne prouve pas qu’une information a été omise de l’analyse.`,
       };
 
-  // Reprise d'un job en cours (la page peut être quittée sans l'interrompre).
+  // Reprise du job et des fichiers choisis : Android peut recharger la page après le sélecteur.
   useEffect(() => {
     let cancelled = false;
-    const saved = sessionStorage.getItem(JOB_STORAGE_KEY);
-    if (!saved) { setRestoring(false); return; }
-    try {
-      const { id, skipped: sk } = JSON.parse(saved);
-      Promise.resolve(supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', id).maybeSingle())
-        .then(({ data, error }) => {
-          if (cancelled) return;
-          if (error) { console.error('[ProjectAnalysis] reprise', error.message); return; }
-          const active = data?.status === 'queued' || data?.status === 'running';
-          if (data && (active || !selectionStarted.current)) {
-            if (Array.isArray(sk)) setSkipped(sk);
-            setJob(data as JobRow);
-          }
-        })
-        .catch(error => { console.error('[ProjectAnalysis] reprise', error); })
-        .finally(() => { if (!cancelled) setRestoring(false); });
-    } catch { sessionStorage.removeItem(JOB_STORAGE_KEY); setRestoring(false); }
+
+    const restoreJob = async () => {
+      const saved = sessionStorage.getItem(JOB_STORAGE_KEY);
+      if (!saved) return;
+      let parsed: { id?: string; skipped?: string[] };
+      try {
+        parsed = JSON.parse(saved);
+      } catch {
+        sessionStorage.removeItem(JOB_STORAGE_KEY);
+        return;
+      }
+      try {
+        const { data, error } = await supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', parsed.id).maybeSingle();
+        if (cancelled) return;
+        if (error) { console.error('[ProjectAnalysis] reprise', error.message); return; }
+        const active = data?.status === 'queued' || data?.status === 'running';
+        if (data && (active || !selectionStarted.current)) {
+          if (Array.isArray(parsed.skipped)) setSkipped(parsed.skipped);
+          setJob(data as JobRow);
+        }
+      } catch (error) {
+        console.error('[ProjectAnalysis] reprise', error);
+      }
+    };
+
+    const restoreSelection = async () => {
+      try {
+        const stored = await loadProjectAnalysisSelection();
+        if (!cancelled && !selectionStarted.current && stored.length > 0) setDocs(stored);
+      } catch (error) {
+        console.error('[ProjectAnalysis] restauration des documents', error);
+      }
+    };
+
+    void Promise.all([restoreJob(), restoreSelection()]).finally(() => {
+      if (!cancelled) setRestoring(false);
+    });
     return () => { cancelled = true; };
   }, []);
 
@@ -200,6 +227,9 @@ const ProjectAnalysisPage = () => {
       next.push({ id: crypto.randomUUID(), file, kind });
     }
     setDocs(next);
+    void saveProjectAnalysisSelection(next).catch(error => {
+      console.error('[ProjectAnalysis] sauvegarde des documents', error);
+    });
     // Les File sont copiés avant de réarmer le sélecteur (même fichier réimportable).
     e.target.value = '';
     const msgs: string[] = [];
@@ -240,6 +270,9 @@ const ProjectAnalysisPage = () => {
       if (!resp.ok || !body?.jobId) { console.error('[ProjectAnalysis] create', resp.status, body); setStartError(true); return; }
       setSkipped(unreadable);
       sessionStorage.setItem(JOB_STORAGE_KEY, JSON.stringify({ id: body.jobId, skipped: unreadable, count: prepared.length }));
+      void clearProjectAnalysisSelection().catch(error => {
+        console.error('[ProjectAnalysis] nettoyage des documents', error);
+      });
       setJob({ id: body.jobId, status: body.status ?? 'queued', current_step: 'doc:0', progress: 0, step_results: {} });
     } finally {
       setStarting(false);
@@ -248,10 +281,20 @@ const ProjectAnalysisPage = () => {
 
   const reset = () => {
     sessionStorage.removeItem(JOB_STORAGE_KEY);
+    void clearProjectAnalysisSelection().catch(error => {
+      console.error('[ProjectAnalysis] nettoyage des documents', error);
+    });
     setJob(null); setDocs([]); setSkipped([]); setNotice(null); setStartError(false);
   };
 
-  const remove = (id: string) => { setDocs(prev => prev.filter(d => d.id !== id)); setNotice(null); };
+  const remove = (id: string) => {
+    const next = docs.filter(d => d.id !== id);
+    setDocs(next);
+    void saveProjectAnalysisSelection(next).catch(error => {
+      console.error('[ProjectAnalysis] sauvegarde des documents', error);
+    });
+    setNotice(null);
+  };
   const full = docs.length >= MAX_DOCS;
   const Back = isRTL ? ArrowRight : ArrowLeft;
   const dirProps = { className: cn('px-4 py-4 pb-40 space-y-4', isRTL && 'font-cairo'), dir: isRTL ? 'rtl' : 'ltr' } as const;

@@ -11,6 +11,8 @@ import {
 } from '../_shared/btpDocumentSequence.ts';
 import { buildProjectFactsDossier, type ProjectFactsDossier } from '../_shared/btpProjectDossier.ts';
 import { runGlobalAnalysis, type GlobalAnalysisMessages } from '../_shared/btpGlobalAnalysisPrompt.ts';
+import { BTP_PROJECT_RELEVE_FACTUEL_PROMPT } from '../_shared/btpRelevePrompt.ts';
+import { BTP_RELEVE_GLOBAL_ANALYSIS_PROMPT } from '../_shared/btpReleveGlobalAnalysisPrompt.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -25,6 +27,12 @@ const HEARTBEAT_MS = 30_000;
 // Lot DOCX : 50 lignes maximum par appel IA (aucun chevauchement).
 const DOCX_BATCH_SIZE = 50;
 const DOCX_MAX_ROWS = 2000;
+
+// « Analyse complète » (project_docs_releve).
+const RELEVE_MAX_DOCUMENTS = 8;
+const RELEVE_DOC_MAX_TOKENS = 20000;
+const RELEVE_GLOBAL_MAX_TOKENS = 16000;
+const RELEVE_INTERRUPTED_MESSAGE = 'Analyse interrompue — vous pouvez la reprendre';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -197,6 +205,63 @@ async function handleCreate(req: Request): Promise<Response> {
     // Démarrage immédiat best effort ; le cron reste la garantie.
     triggerNext(admin(), data.id).catch(() => {});
     return json({ jobId: data.id, status: data.status, batchCount: plan.batchCount, rowCount: rows.length });
+  }
+
+  // ---- « Analyse complète » (relevé factuel) : réservé à l'administrateur ----
+  if (body.kind === 'project_docs_releve') {
+    const adminEmail = (Deno.env.get('ADMIN_EMAIL') ?? '').trim().toLowerCase();
+    const { data: isAdmin } = await admin().rpc('is_admin', { _user_id: user.id });
+    const emailMatch = !!adminEmail && (user.email ?? '').trim().toLowerCase() === adminEmail;
+    if (isAdmin !== true && !emailMatch) {
+      return json({ error: "Ce type d'analyse est actuellement réservé à l'administrateur." }, 403);
+    }
+    const list = Array.isArray(body.documents) ? body.documents : [];
+    if (list.length === 0 || list.length > RELEVE_MAX_DOCUMENTS) {
+      return json({ error: `documents invalides (1 à ${RELEVE_MAX_DOCUMENTS} documents).` }, 400);
+    }
+    const documents: ProjectDocument[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i] as Record<string, unknown>;
+      const kind = d?.kind;
+      if (kind !== 'image' && kind !== 'pdf' && kind !== 'docx' && kind !== 'text') {
+        return json({ error: `Document ${i} : type invalide.` }, 400);
+      }
+      const fileName = typeof d.fileName === 'string' ? d.fileName.trim().slice(0, 300) : '';
+      if (!fileName) return json({ error: `Document ${i} : nom manquant.` }, 400);
+      if (d.unreadable === true) return json({ error: `Document ${i} : illisible, non accepté pour ce type d'analyse.` }, 400);
+      const text = typeof d.text === 'string' ? d.text : undefined;
+      const dataUrl = typeof d.dataUrl === 'string' && d.dataUrl.startsWith('data:image/') ? d.dataUrl : undefined;
+      const pageImages = Array.isArray(d.pageImages)
+        ? (d.pageImages as unknown[]).filter((x): x is string => typeof x === 'string' && x.startsWith('data:image/'))
+        : [];
+      const nums = (v: unknown) => Array.isArray(v) ? (v as unknown[]).filter((n): n is number => Number.isInteger(n) && (n as number) > 0) : [];
+      const c = (d.coverage ?? null) as Record<string, unknown> | null;
+      const coverage = c && typeof c === 'object' ? {
+        totalPages: Number.isInteger(c.totalPages) ? c.totalPages as number : undefined,
+        textPages: nums(c.textPages), imagePages: nums(c.imagePages), unreadPages: nums(c.unreadPages),
+      } : undefined;
+      if (!text && !dataUrl && pageImages.length === 0) return json({ error: `Document ${i} : contenu manquant.` }, 400);
+      documents.push({ docId: `doc${i + 1}`, fileName, kind, text, dataUrl, pageImages: pageImages.length ? pageImages : undefined, coverage });
+    }
+    const { data, error } = await admin()
+      .from('btp_analysis_jobs')
+      .insert({
+        user_id: user.id,
+        status: 'queued',
+        language,
+        documents: documents.map((d) => ({ docId: d.docId, fileName: d.fileName, kind: d.kind })),
+        user_text: null,
+        current_step: 'doc:0',
+        progress: 0,
+        payload: { phase: 6, kind: 'project_docs_releve', documents },
+        step_results: {},
+        attempts: 0,
+      })
+      .select('id, status')
+      .single();
+    if (error || !data) return json({ error: 'Création du job impossible.' }, 500);
+    triggerNext(admin(), data.id).catch(() => {});
+    return json({ jobId: data.id, status: data.status, documentCount: documents.length });
   }
 
   // ---- « Analyser mon projet » Étape 1 : un job, N documents séquentiels ----
@@ -649,6 +714,9 @@ async function handleWork(req: Request): Promise<Response> {
   if (payload.kind === 'project_docs_facts') {
     return await workProjectDocs(db, jobId, owner, job, payload);
   }
+  if (payload.kind === 'project_docs_releve') {
+    return await workProjectDocsReleve(db, jobId, owner, job, payload);
+  }
   return await workTest(db, jobId, owner, job);
 }
 
@@ -970,6 +1038,210 @@ async function workProjectDocs(
     return json({ jobId, executed: 'none', status: 'completed' });
   } catch (e) {
     if (heartbeat !== undefined) clearInterval(heartbeat);
+    const message = e instanceof Error ? e.message : 'Erreur inconnue';
+    const { data: newStatus } = await db.rpc('fail_analysis_step', {
+      _job_id: jobId, _owner: owner, _message: message, _terminal: e instanceof TerminalStepError,
+    });
+    if (newStatus === 'queued') triggerNext(db, jobId).catch(() => {});
+    return json({ jobId, executed: step, status: newStatus ?? 'unchanged', error: true }, 500);
+  }
+}
+
+// ---------------- worker : « Analyse complète » (project_docs_releve)
+type ReleveCall = { text: string; stopReason: string | null; inputTokens: number | null; outputTokens: number | null };
+
+const RELEVE_FINAL_LINE_RE = /^FIN\s+DU\s+RELEV[ÉE]\s*[-—–]+\s*(\d+)\s+faits?\s+relev[ée]s?,\s*dont\s+(\d+)\s+ILLISIBLES?\.?$/i;
+const RELEVE_FACT_ROW_RE = /^(\s*\|?\s*)F(\d+)(\s*\|)/;
+
+/** Miroir de analysis_next_step (SQL) pour project_docs_releve. */
+export function nextStepProjectDocsReleve(stepResults: Record<string, unknown> | null, docCount: number): string {
+  const sr = stepResults ?? {};
+  for (let i = 0; i < docCount; i++) if (!(`doc:${i}` in sr)) return `doc:${i}`;
+  if (!('global_analysis' in sr)) {
+    for (let i = 0; i < docCount; i++) if ((sr[`doc:${i}`] as any)?.status === 'failed') return `doc:${i}`;
+    return 'global_analysis';
+  }
+  if (!('final' in sr)) return 'finalize';
+  return 'completed';
+}
+
+const docLetter = (i: number) => String.fromCharCode(65 + i);
+
+async function callReleve(maxTokens: number, messages: unknown[]): Promise<ReleveCall> {
+  const resp = await anthropicCompatFetch({ body: JSON.stringify({ max_tokens: maxTokens, messages }) });
+  if (!resp.ok) {
+    const t = (await resp.text()).slice(0, 300);
+    if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+      throw new TerminalStepError(`IA refus permanent ${resp.status}: ${t}`);
+    }
+    throw new Error(`IA erreur ${resp.status}: ${t}`);
+  }
+  const data = await resp.json();
+  const choice = data?.choices?.[0];
+  return {
+    text: typeof choice?.message?.content === 'string' ? choice.message.content : '',
+    stopReason: choice?.finish_reason ?? null,
+    inputTokens: data?.usage?.prompt_tokens ?? null,
+    outputTokens: data?.usage?.completion_tokens ?? null,
+  };
+}
+
+function releveDocumentParts(doc: ProjectDocument): any[] {
+  const parts: any[] = [{ type: 'text', text: `DOCUMENT : ${doc.fileName} (${doc.kind})` }];
+  if (doc.dataUrl) parts.push({ type: 'image_url', image_url: { url: doc.dataUrl } });
+  (doc.pageImages ?? []).forEach((url, k) => {
+    const page = doc.coverage?.imagePages?.[k];
+    parts.push({ type: 'text', text: `IMAGE DE LA PAGE ${page ?? k + 1} de ${doc.fileName} :` });
+    parts.push({ type: 'image_url', image_url: { url } });
+  });
+  if (doc.text) parts.push({ type: 'text', text: `CONTENU DU FICHIER ${doc.fileName} :\n${doc.text}` });
+  return parts;
+}
+
+async function markReleveInterrupted(db: Db, jobId: string): Promise<void> {
+  // commit_analysis_step efface error_message : on pose le message d'interruption ensuite.
+  await db.from('btp_analysis_jobs')
+    .update({ error_message: RELEVE_INTERRUPTED_MESSAGE })
+    .eq('id', jobId).eq('status', 'failed');
+}
+
+async function workProjectDocsReleve(
+  db: Db,
+  jobId: string,
+  owner: string,
+  job: Record<string, unknown>,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const stepResults = (job.step_results ?? {}) as Record<string, unknown>;
+  const documents = (Array.isArray(payload.documents) ? payload.documents : []) as ProjectDocument[];
+  const step = nextStepProjectDocsReleve(stepResults, documents.length);
+  let heartbeat: number | undefined;
+  let leaseLost = false;
+  const startHeartbeat = () => {
+    heartbeat = setInterval(async () => {
+      const hb = await db.rpc('heartbeat_analysis_job', { _job_id: jobId, _owner: owner });
+      if (hb.data !== true) leaseLost = true;
+    }, HEARTBEAT_MS) as unknown as number;
+  };
+  const stopHeartbeat = () => { if (heartbeat !== undefined) clearInterval(heartbeat); heartbeat = undefined; };
+  try {
+    if (step.startsWith('doc:')) {
+      const i = Number(step.slice(4));
+      if (step in stepResults) throw new TerminalStepError(`Document ${i} en échec : reprise manuelle requise.`);
+      const doc = documents[i];
+      if (!doc) throw new TerminalStepError(`Document ${i} absent.`);
+      startHeartbeat();
+      const call = await callReleve(RELEVE_DOC_MAX_TOKENS, [
+        { role: 'system', content: BTP_PROJECT_RELEVE_FACTUEL_PROMPT },
+        { role: 'user', content: releveDocumentParts(doc) },
+      ]);
+      stopHeartbeat();
+      if (leaseLost) throw new Error(`Lease perdu pendant le document ${i}.`);
+      const usage = { input_tokens: call.inputTokens, output_tokens: call.outputTokens, stop_reason: call.stopReason };
+      const text = call.text.trim();
+      let failure: { code: string; error: string } | null = null;
+      let n = 0; let x = 0;
+      if (call.stopReason === 'max_tokens' || call.stopReason === 'length') {
+        failure = { code: 'output_truncated', error: 'Réponse tronquée (longueur maximale atteinte).' };
+      } else if (!text) {
+        failure = { code: 'response_empty', error: 'Réponse vide.' };
+      } else {
+        const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+        const m = RELEVE_FINAL_LINE_RE.exec(lines[lines.length - 1] ?? '');
+        if (!m) failure = { code: 'invalid_contract', error: 'Ligne finale « FIN DU RELEVÉ » absente ou invalide.' };
+        else { n = Number(m[1]); x = Number(m[2]); }
+      }
+      console.log('[releve] document', JSON.stringify({ jobId, i, ok: !failure, failure: failure?.code ?? null, ...usage }));
+      if (failure) {
+        const ok = await db.rpc('commit_analysis_step', {
+          _job_id: jobId, _owner: owner, _step: step,
+          _result: { status: 'failed', failure_code: failure.code, error: failure.error, ...usage },
+          _progress: Number(job.progress ?? 0), _current_step: step, _status: 'failed',
+        });
+        if (ok.error) throw new Error(ok.error.message);
+        if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+        await markReleveInterrupted(db, jobId);
+        return json({ jobId, executed: step, status: 'failed', failure: failure.code });
+      }
+      const letter = docLetter(i);
+      let factRows = 0;
+      const prefixed = call.text.split('\n').map((line) => {
+        if (!RELEVE_FACT_ROW_RE.test(line)) return line;
+        factRows++;
+        return line.replace(RELEVE_FACT_ROW_RE, (_all, a, num, b) => `${a}${letter}-F${num}${b}`);
+      }).join('\n');
+      const ok = await db.rpc('commit_analysis_step', {
+        _job_id: jobId, _owner: owner, _step: step,
+        _result: {
+          status: 'completed', factsCount: n, illisibleCount: x, count_mismatch: factRows !== n,
+          ...usage, releveText: prefixed,
+        },
+        _progress: Math.round((90 * (i + 1)) / documents.length),
+        _current_step: i + 1 < documents.length ? `doc:${i + 1}` : 'global_analysis', _status: 'queued',
+      });
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+      triggerNext(db, jobId).catch(() => {});
+      return json({ jobId, executed: step, status: 'queued' });
+    }
+    if (step === 'global_analysis') {
+      for (let i = 0; i < documents.length; i++) {
+        if ((stepResults[`doc:${i}`] as any)?.status !== 'completed') {
+          throw new TerminalStepError(`Document ${i} non terminé : analyse globale non lancée.`);
+        }
+      }
+      const blocks = documents.map((d, i) => {
+        const r = stepResults[`doc:${i}`] as any;
+        const bar = '════════════════════════════════════════';
+        return `${bar}\nRELEVÉ ${docLetter(i)} — ${d.fileName} — ${r.factsCount} faits\n${bar}\n${r.releveText}`;
+      }).join('\n\n');
+      startHeartbeat();
+      const call = await callReleve(RELEVE_GLOBAL_MAX_TOKENS, [
+        { role: 'system', content: BTP_RELEVE_GLOBAL_ANALYSIS_PROMPT },
+        { role: 'user', content: blocks },
+      ]);
+      stopHeartbeat();
+      if (leaseLost) throw new Error("Lease perdu pendant l'analyse globale.");
+      const usage = { input_tokens: call.inputTokens, output_tokens: call.outputTokens, stop_reason: call.stopReason };
+      const reportText = call.text.trim();
+      const truncated = call.stopReason === 'max_tokens' || call.stopReason === 'length';
+      if (truncated || !reportText) {
+        const code = truncated ? 'output_truncated' : 'response_empty';
+        const ok = await db.rpc('commit_analysis_step', {
+          _job_id: jobId, _owner: owner, _step: 'global_analysis',
+          _result: { status: 'failed', failure_code: code, data: { status: 'failed', failure_code: code, ...usage } },
+          _progress: Number(job.progress ?? 0), _current_step: 'global_analysis', _status: 'failed',
+        });
+        if (ok.error) throw new Error(ok.error.message);
+        if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+        await markReleveInterrupted(db, jobId);
+        return json({ jobId, executed: 'global_analysis', status: 'failed', failure: code });
+      }
+      const ok = await db.rpc('commit_analysis_step', {
+        _job_id: jobId, _owner: owner, _step: 'global_analysis',
+        _result: { status: 'completed', data: { status: 'completed', reportText, ...usage } },
+        _progress: 97, _current_step: 'finalize', _status: 'queued',
+      });
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+      triggerNext(db, jobId).catch(() => {});
+      return json({ jobId, executed: 'global_analysis', status: 'queued' });
+    }
+    if (step === 'finalize') {
+      const ga = stepResults.global_analysis as any;
+      if (ga?.data?.status !== 'completed') throw new TerminalStepError('Analyse globale non terminée.');
+      const ok = await db.rpc('commit_analysis_step', {
+        _job_id: jobId, _owner: owner, _step: 'final',
+        _result: { kind: 'project_releve_ready', data: { analysisStep: 'global_analysis' } },
+        _progress: 100, _current_step: 'completed', _status: 'completed',
+        _final_report: ga.data.reportText,
+      });
+      if (ok.error) throw new Error(ok.error.message);
+      return json({ jobId, executed: 'finalize', status: 'completed' });
+    }
+    return json({ jobId, executed: 'none', status: 'completed' });
+  } catch (e) {
+    stopHeartbeat();
     const message = e instanceof Error ? e.message : 'Erreur inconnue';
     const { data: newStatus } = await db.rpc('fail_analysis_step', {
       _job_id: jobId, _owner: owner, _message: message, _terminal: e instanceof TerminalStepError,

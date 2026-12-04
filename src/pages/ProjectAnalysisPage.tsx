@@ -95,6 +95,7 @@ const ProjectAnalysisPage = () => {
   const [job, setJob] = useState<JobRow | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [startError, setStartError] = useState(false);
+  const [resuming, setResuming] = useState(false);
 
   const T = isRTL
     ? {
@@ -119,6 +120,7 @@ const ProjectAnalysisPage = () => {
         startFailed: 'تعذّر بدء التحليل. يُرجى المحاولة مرة أخرى.',
         nothing: 'تعذّرت قراءة أي من المستندات المختارة.',
         newAnalysis: 'تحليل جديد',
+        resumeAnalysis: 'استكمال التحليل',
         resultTitle: 'تحليل مشروعك',
         auditNotice: (unknown: number, unreferenced: number) => `فحص المراجع: ${unknown} مرجعًا غير معروف، و${unreferenced} معلومةً دون مرجع في التقرير. لم يتم تعديل التقرير. غياب المرجع لا يعني بالضرورة غياب المعلومة من التحليل.`,
       }
@@ -144,6 +146,7 @@ const ProjectAnalysisPage = () => {
         startFailed: "L'analyse n'a pas pu démarrer. Réessayez.",
         nothing: "Aucun des documents sélectionnés n'a pu être lu.",
         newAnalysis: 'Nouvelle analyse',
+        resumeAnalysis: "Reprendre l'analyse",
         resultTitle: 'Analyse de votre projet',
         auditNotice: (unknown: number, unreferenced: number) => `Contrôle des références : ${unknown} référence(s) inconnue(s), ${unreferenced} fait(s) sans citation dans le rapport. Le rapport n’a pas été modifié. Une citation absente ne prouve pas qu’une information a été omise de l’analyse.`,
       };
@@ -284,6 +287,22 @@ const ProjectAnalysisPage = () => {
             <AlertTriangle size={20} className="text-muted-foreground shrink-0 mt-0.5" />
             <p className="text-[15px] text-foreground">{T.failed}</p>
           </div>
+          <button
+            disabled={resuming}
+            onClick={async () => {
+              if (resuming) return;
+              setResuming(true);
+              const { data, error } = await supabase.rpc('resume_analysis_job', { _job_id: job.id });
+              if (error || data !== true) {
+                console.error('[ProjectAnalysis] reprise manuelle', error?.message ?? data);
+                setResuming(false);
+                return;
+              }
+              setJob({ ...job, status: 'queued' });
+              setResuming(false);
+            }}
+            className="w-full rounded-xl bg-primary py-3.5 text-[16px] font-bold text-primary-foreground disabled:opacity-60"
+          >{T.resumeAnalysis}</button>
           <button onClick={reset} className="w-full rounded-xl bg-primary py-3.5 text-[16px] font-bold text-primary-foreground">{T.newAnalysis}</button>
         </div>
       );

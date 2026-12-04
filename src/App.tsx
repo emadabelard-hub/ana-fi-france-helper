@@ -65,6 +65,7 @@ const ComptablePage = lazy(() => import("./pages/ComptablePage"));
 const CreerMaSocietePage = lazy(() => import("./pages/CreerMaSocietePage"));
 const AnafyTranslatePage = lazy(() => import("./pages/AnafyTranslatePage"));
 const ProjectAnalysisPage = lazy(() => import("./pages/ProjectAnalysisPage"));
+const AnalyseCompleteTestPage = lazy(() => import("./pages/AnalyseCompleteTestPage"));
 const PaiementCreationPage = lazy(() => import("./pages/PaiementCreationPage"));
 const MaCreationPage = lazy(() => import("./pages/MaCreationPage"));
 const SupplierInvoicesPage = lazy(() => import("./pages/accounting/SupplierInvoicesPage"));
@@ -142,6 +143,7 @@ const AppRoutes = () => {
           {/* Public: translated French admin sites index */}
           <Route path="/anafy-translate" element={<AnafyTranslatePage />} />
           <Route path="/analyser-mon-projet" element={<ProjectAnalysisPage />} />
+          <Route path="/analyse-complete-test" element={<AnalyseCompleteTestPage />} />
           {/* Public: devis from architect (placeholder) */}
           {/* Public invoice portal — token-based, no auth */}
           <Route path="/invoice/:token" element={<PublicInvoicePage />} />

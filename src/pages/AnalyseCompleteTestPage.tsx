@@ -66,7 +66,16 @@ export default function AnalyseCompleteTestPage() {
   }, [job?.id, job?.status]);
 
   if (isLoading || admin === null) return <div className="p-6 text-base text-black">Chargement…</div>;
-  if (!admin) return <div className="p-6 text-lg font-semibold text-black" lang="fr" dir="ltr">Accès réservé</div>;
+  if (!admin) return (
+    <div className="p-6 space-y-4 text-black" lang="fr" dir="ltr">
+      <p className="text-lg font-semibold">Accès réservé</p>
+      <div className="flex flex-wrap gap-3">
+        {!user && <a href="/login" className={btnMain}>Se connecter</a>}
+        <a href="/admin" className={btn}>Panneau d'administration</a>
+        <a href="/" className={btn}>Retour à l'accueil</a>
+      </div>
+    </div>
+  );
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = [...files];

@@ -1818,6 +1818,11 @@ Ne produis aucun autre bloc et aucun texte hors du bloc <ANAFYPRO_BTP_CONTROL>.`
             return false;
           }
         };
+        // Maintien de connexion : commentaire SSE toutes les 10 s, ignoré par le
+        // client, pour éviter la coupure réseau pendant le calcul du modèle.
+        const heartbeat = setInterval(() => {
+          if (!safeEnqueue(encoder.encode(": ping\n\n"))) clearInterval(heartbeat);
+        }, 10000);
         try {
           while (true) {
             const { done, value } = await reader.read();
@@ -1860,6 +1865,7 @@ Ne produis aucun autre bloc et aucun texte hors du bloc <ANAFYPRO_BTP_CONTROL>.`
         } catch (err) {
           console.error("[ai-assistant] stream transform error", err);
         } finally {
+          clearInterval(heartbeat);
           if (!upstreamDone) {
             try { await reader.cancel(); } catch { /* déjà terminé */ }
           }

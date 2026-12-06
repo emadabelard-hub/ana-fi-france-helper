@@ -67,12 +67,12 @@ function toDocument(value: unknown): StoredProjectAnalysisDocument | null {
   return null;
 }
 
-async function readSelection(): Promise<StoredProjectAnalysisDocument[]> {
+async function readSelection(key: string = SELECTION_KEY): Promise<StoredProjectAnalysisDocument[]> {
   const database = await openDatabase();
   if (!database) return [];
   try {
     const transaction = database.transaction(STORE_NAME, 'readonly');
-    const value = await requestResult(transaction.objectStore(STORE_NAME).get(SELECTION_KEY));
+    const value = await requestResult(transaction.objectStore(STORE_NAME).get(key));
     if (!Array.isArray(value)) return [];
     return value.map(toDocument).filter((d): d is StoredProjectAnalysisDocument => d !== null);
   } finally {
@@ -81,7 +81,7 @@ async function readSelection(): Promise<StoredProjectAnalysisDocument[]> {
 }
 
 /** Copie réelle des octets : une simple référence File peut devenir illisible après un rechargement Android. */
-async function writeSelection(documents: StoredProjectAnalysisDocument[]): Promise<void> {
+async function writeSelection(documents: StoredProjectAnalysisDocument[], key: string = SELECTION_KEY): Promise<void> {
   const persisted: PersistedDocument[] = [];
   for (const d of documents) {
     let bytes = bytesCache.get(d.id);
@@ -98,7 +98,7 @@ async function writeSelection(documents: StoredProjectAnalysisDocument[]): Promi
   try {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
     const done = transactionDone(transaction);
-    transaction.objectStore(STORE_NAME).put(persisted, SELECTION_KEY);
+    transaction.objectStore(STORE_NAME).put(persisted, key);
     await done;
   } finally {
     database.close();
@@ -106,20 +106,21 @@ async function writeSelection(documents: StoredProjectAnalysisDocument[]): Promi
 }
 
 /** Restaure les vrais fichiers, pas seulement leurs noms, après un rechargement mobile. */
-export async function loadProjectAnalysisSelection(): Promise<StoredProjectAnalysisDocument[]> {
+export async function loadProjectAnalysisSelection(key: string = SELECTION_KEY): Promise<StoredProjectAnalysisDocument[]> {
   await writeQueue.catch(() => undefined);
-  return readSelection();
+  return readSelection(key);
 }
 
 /** Les écritures sont ordonnées pour qu'un retrait rapide ne ressuscite pas un fichier. */
 export function saveProjectAnalysisSelection(
   documents: readonly StoredProjectAnalysisDocument[],
+  key: string = SELECTION_KEY,
 ): Promise<void> {
   const snapshot = documents.map(document => ({ ...document }));
-  writeQueue = writeQueue.catch(() => undefined).then(() => writeSelection(snapshot));
+  writeQueue = writeQueue.catch(() => undefined).then(() => writeSelection(snapshot, key));
   return writeQueue;
 }
 
-export function clearProjectAnalysisSelection(): Promise<void> {
-  return saveProjectAnalysisSelection([]);
+export function clearProjectAnalysisSelection(key: string = SELECTION_KEY): Promise<void> {
+  return saveProjectAnalysisSelection([], key);
 }

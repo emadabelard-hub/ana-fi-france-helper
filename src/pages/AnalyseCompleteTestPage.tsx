@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { loadProjectAnalysisSelection, saveProjectAnalysisSelection, clearProjectAnalysisSelection } from '@/lib/projectAnalysisSelectionStorage';
+
+const SELECTION_KEY_TEST = 'project_docs_releve_test';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { supabase } from '@/integrations/supabase/client';
@@ -37,6 +40,19 @@ export default function AnalyseCompleteTestPage() {
   const [starting, setStarting] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    loadProjectAnalysisSelection(SELECTION_KEY_TEST)
+      .then(docs => setFiles(prev => prev.length ? prev : docs.map(d => ({ file: d.file, kind: d.kind as Kind }))))
+      .catch(err => console.error('[AnalyseComplete] restore', err))
+      .finally(() => setRestored(true));
+  }, []);
+
+  const persist = (list: { file: File; kind: Kind }[]) => {
+    saveProjectAnalysisSelection(list.map((f, i) => ({ id: `${i}-${f.file.name}-${f.file.size}-${f.file.lastModified}`, file: f.file, kind: f.kind as any })), SELECTION_KEY_TEST)
+      .catch(err => console.error('[AnalyseComplete] save', err));
+  };
 
   useEffect(() => {
     if (isLoading) return;
@@ -87,6 +103,7 @@ export default function AnalyseCompleteTestPage() {
     }
     e.target.value = '';
     setFiles(next);
+    persist(next);
     setNotice(refused ? `${refused} fichier(s) refusé(s) (format non géré ou maximum ${MAX_DOCS} fichiers).` : null);
   };
 
@@ -111,11 +128,12 @@ export default function AnalyseCompleteTestPage() {
       const body = await resp.json().catch(() => null);
       if (!resp.ok || !body?.jobId) { console.error('[AnalyseComplete] create', resp.status, body); setNotice(body?.error || 'Création du job impossible.'); return; }
       sessionStorage.setItem(STORAGE_KEY, body.jobId);
+      clearProjectAnalysisSelection(SELECTION_KEY_TEST).catch(err => console.error(err));
       setJob({ id: body.jobId, status: body.status ?? 'queued', current_step: 'doc:0', progress: 0, step_results: {} });
     } finally { setStarting(false); }
   };
 
-  const reset = () => { sessionStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); setResuming(false); setNotice(null); };
+  const reset = () => { sessionStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_TEST).catch(err => console.error(err)); setResuming(false); setNotice(null); };
 
   const resume = async () => {
     if (!job || resuming) return;
@@ -142,12 +160,12 @@ export default function AnalyseCompleteTestPage() {
 
       {!job && (
         <section className="space-y-3">
-          <input type="file" multiple onChange={onPick} className="block" />
+          <input type="file" multiple disabled={!restored} onChange={onPick} className="block" />
           <ul className="space-y-1">
             {files.map((f, i) => (
               <li key={i} className="flex justify-between gap-2 border-b py-1">
                 <span className="break-all">{f.file.name}</span>
-                <button className={btn} onClick={() => setFiles(files.filter((_, j) => j !== i))}>Retirer</button>
+                <button className={btn} onClick={() => { const next = files.filter((_, j) => j !== i); setFiles(next); persist(next); }}>Retirer</button>
               </li>
             ))}
           </ul>

@@ -50,6 +50,7 @@ Toute mention portée sur le document ayant une incidence sur les dimensions, la
 TOTAUX ET ÉCARTS
 Un total écrit dans le document reçoit sa propre ligne, même si les composants sont détaillés. Ne le recalcule jamais.
 Il est interdit d'ajuster une valeur pour qu'elle corresponde à un total. Si composants et total divergent, relève les deux et ajoute une ligne ÉCART CONSTATÉ.
+Avant d'ajouter une ligne ÉCART CONSTATÉ, passe en revue toutes les cotes de la même vue ou de la même chaîne de cotes qui peuvent faire partie du total, y compris les petites cotes d'extrémité, de retour, d'épaisseur ou de décalage. Si une combinaison des cotes relevées de cette vue donne exactement le total écrit, il n'y a pas d'écart : n'ajoute pas la ligne. N'ajoute une ligne ÉCART CONSTATÉ que si aucune combinaison des cotes relevées ne concorde, et indique dans cette ligne les composants que tu as additionnés.
 
 CE QUE TU RELÈVES
 Tout le contenu utile au projet réellement visible : projet, maître d'ouvrage, adresse, surfaces, niveaux, hauteurs, dimensions, existant, déposes, créations, matériaux, équipements, quantités, totaux, fournitures, exclusions, options, conditions, contraintes d'exécution, planning, données structurelles, avertissements portés sur le document.

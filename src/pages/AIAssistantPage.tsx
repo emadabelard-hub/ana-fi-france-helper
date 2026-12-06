@@ -629,6 +629,7 @@ const AIAssistantPage = () => {
         factsTitle: 'استخراج المعطيات',
         controlTitle: 'التحقق من المستندات',
         processing: 'جاري المعالجة…',
+        documentAnalyzing: 'بنحلّل المستند دلوقتي…',
         noResult: 'مفيش نتيجة تنفع تتعرض.',
         copy: 'نسخ',
         soon: 'هذه الخدمة متاحة قريبًا.',
@@ -657,6 +658,7 @@ const AIAssistantPage = () => {
         factsTitle: 'Extraction factuelle',
         controlTitle: 'Contrôle documentaire',
         processing: 'Traitement en cours…',
+        documentAnalyzing: 'Analyse du document en cours…',
         noResult: "Aucun résultat exploitable n'a pu être présenté.",
         copy: 'Copier',
         soon: 'Cette fonctionnalité sera disponible prochainement.',
@@ -3062,7 +3064,17 @@ const AIAssistantPage = () => {
 
           return (
             <div key={i} className="w-full min-w-0 relative">
-              {!isDeepResult && !isDocAnalysisCard && (
+              {isLoading && isLastAssistant && !visibleContent.trim() && (
+                <div
+                  role="status"
+                  className={cn("flex items-center gap-2 py-3 text-base text-muted-foreground", isRTL && "font-cairo")}
+                  dir={isRTL ? 'rtl' : 'ltr'}
+                >
+                  <Loader2 size={18} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
+                  <span>{L.documentAnalyzing}</span>
+                </div>
+              )}
+              {!isDeepResult && !isDocAnalysisCard && !!copyText.trim() && (
                 <button
                   onClick={async () => {
                     try {

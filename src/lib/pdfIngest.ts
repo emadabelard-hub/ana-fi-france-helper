@@ -77,6 +77,7 @@ export async function ingestPdf(dataUrl: string): Promise<PdfIngestResult> {
       const content = await page.getTextContent();
       const pageText = content.items.map((it: any) => it.str).join(' ');
       if (pageText.trim()) parts.push(`--- Page ${i} ---\n${pageText}`);
+      page.cleanup?.();
     }
     result.text = parts.join('\n\n');
     result.textStatus = result.text.trim().length >= TEXT_LAYER_MIN_CHARS ? 'text_layer' : 'empty';
@@ -95,13 +96,15 @@ export async function ingestPdf(dataUrl: string): Promise<PdfIngestResult> {
     result.pagesSkipped = Math.max(0, pdf.numPages - pagesToRender);
 
     for (let i = 1; i <= pagesToRender; i++) {
+      let page: any = null;
+      let canvas: HTMLCanvasElement | null = null;
       try {
-        const page = await pdf.getPage(i);
+        page = await pdf.getPage(i);
         const nativeRotation = page.rotate || 0;
         const base = page.getViewport({ scale: 1, rotation: nativeRotation });
         const scale = Math.max(1, Math.min(5, PAGE_TARGET_WIDTH / base.width));
         const viewport = page.getViewport({ scale, rotation: nativeRotation });
-        const canvas = document.createElement('canvas');
+        canvas = document.createElement('canvas');
         canvas.width = Math.round(viewport.width);
         canvas.height = Math.round(viewport.height);
         const ctx = canvas.getContext('2d');
@@ -121,10 +124,15 @@ export async function ingestPdf(dataUrl: string): Promise<PdfIngestResult> {
       } catch (e) {
         console.warn('[pdfIngest] rendu page échoué', i, e);
         result.pagesSkipped += 1;
+      } finally {
+        // Libère la mémoire de la page dès sa conversion (image envoyée inchangée).
+        if (canvas) { canvas.width = 0; canvas.height = 0; }
+        try { page?.cleanup?.(); } catch { /* ignore */ }
       }
     }
   }
 
+  try { await pdf.destroy?.(); } catch { /* ignore */ }
   return result;
 }
 

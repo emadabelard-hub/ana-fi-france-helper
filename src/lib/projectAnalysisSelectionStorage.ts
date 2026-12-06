@@ -34,25 +34,72 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+interface PersistedDocument {
+  id: string;
+  kind: ProjectAnalysisDocumentKind;
+  name: string;
+  type: string;
+  lastModified: number;
+  bytes: ArrayBuffer;
+}
+
+// Cache des copies déjà lues : un fichier n'est lu qu'une fois même après plusieurs ajouts.
+const bytesCache = new Map<string, ArrayBuffer>();
+
+function transactionDone(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Écriture locale annulée.'));
+  });
+}
+
+function toDocument(value: unknown): StoredProjectAnalysisDocument | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Partial<PersistedDocument> & { file?: File };
+  if (!v.id || !v.kind) return null;
+  if (v.bytes instanceof ArrayBuffer && typeof v.name === 'string') {
+    bytesCache.set(v.id, v.bytes);
+    const file = new File([v.bytes], v.name, { type: v.type || '', lastModified: v.lastModified });
+    return { id: v.id, kind: v.kind, file };
+  }
+  if (v.file instanceof Blob) return { id: v.id, kind: v.kind, file: v.file };
+  return null;
+}
+
 async function readSelection(): Promise<StoredProjectAnalysisDocument[]> {
   const database = await openDatabase();
   if (!database) return [];
   try {
     const transaction = database.transaction(STORE_NAME, 'readonly');
     const value = await requestResult(transaction.objectStore(STORE_NAME).get(SELECTION_KEY));
-    return Array.isArray(value) ? value as StoredProjectAnalysisDocument[] : [];
+    if (!Array.isArray(value)) return [];
+    return value.map(toDocument).filter((d): d is StoredProjectAnalysisDocument => d !== null);
   } finally {
     database.close();
   }
 }
 
+/** Copie réelle des octets : une simple référence File peut devenir illisible après un rechargement Android. */
 async function writeSelection(documents: StoredProjectAnalysisDocument[]): Promise<void> {
+  const persisted: PersistedDocument[] = [];
+  for (const d of documents) {
+    let bytes = bytesCache.get(d.id);
+    if (!bytes) {
+      bytes = await d.file.arrayBuffer();
+      bytesCache.set(d.id, bytes);
+    }
+    persisted.push({ id: d.id, kind: d.kind, name: d.file.name, type: d.file.type, lastModified: d.file.lastModified, bytes });
+  }
+  const keep = new Set(documents.map(d => d.id));
+  for (const id of bytesCache.keys()) if (!keep.has(id)) bytesCache.delete(id);
   const database = await openDatabase();
   if (!database) return;
   try {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(STORE_NAME);
-    await requestResult(store.put(documents, SELECTION_KEY));
+    const done = transactionDone(transaction);
+    transaction.objectStore(STORE_NAME).put(persisted, SELECTION_KEY);
+    await done;
   } finally {
     database.close();
   }

@@ -91,6 +91,7 @@ Pas de recommandation d'action suivante.
 
 5. CONCORDANCES ET CONTRADICTIONS
    D'abord les points confirmés par plusieurs documents, ensuite les contradictions réelles.
+   S'il n'existe aucune contradiction, écris « Aucune contradiction identifiée parmi les informations relevées. » N'affirme jamais que les documents d'origine ne contiennent aucune contradiction. Si des éléments sont marqués ILLISIBLE aux relevés, précise que la comparaison porte uniquement sur ce qui a pu être lu.
 
 6. RISQUES ET POINTS DE VIGILANCE
    Uniquement les points remplissant les conditions ci-dessus. Pour chacun : ce que dit le dossier, et en quoi cela constitue une incertitude.
@@ -105,6 +106,7 @@ Pas de recommandation d'action suivante.
    Avant de classer une prestation comme non quantifiée, recherche dans TOUS les relevés si le même ouvrage ou la prestation globale possède déjà une quantité.
    Une sous-prestation, une caractéristique ou un élément compris dans un ouvrage quantifié ne doit pas être présenté comme une quantité manquante au seul motif que sa propre ligne porte NON INDIQUÉE.
    Lorsque plusieurs faits appartiennent clairement à une même prestation globale, rapproche-les avant de conclure que la quantité manque.
+   Le rapprochement n'est valable que si la quantité trouvée est exprimée dans l'unité qui sert à chiffrer la prestation concernée. Un nombre d'éléments ne donne ni la surface, ni le linéaire, ni le volume d'une prestation appliquée sur ces éléments (revêtement, peinture, finition, traitement) : cette prestation reste sans quantité tant qu'aucune quantité exprimée dans son unité n'est écrite.
    Ne signale comme réellement non quantifiée qu'une prestation autonome pour laquelle aucune quantité applicable n'existe ailleurs dans les relevés. Ne lui attribue aucune quantité.
    Après ce filtre, liste les prestations autonomes qui subsistent réellement sans quantité applicable, avec leur identifiant. Cette liste ne doit pas être vide si de telles prestations existent aux relevés : ce sont les postes que l'entreprise devra chiffrer sans métré.
 

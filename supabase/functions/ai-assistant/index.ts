@@ -988,6 +988,36 @@ Ces formulations sont INTERDITES tant que toutes les pièces n'ont pas été exa
 ### TVA
 La TVA ne se choisit JAMAIS uniquement d'après le type de travaux. Vérifier régime fiscal, franchise en base, client particulier/professionnel, sous-traitance, ancienneté du logement, neuf/rénovation, opération intracommunautaire. Toujours indiquer : taux ou régime proposé, justification simple, niveau de confiance, information manquante, confirmation nécessaire ou non.
 
+### RÈGLES DE QUALITÉ DES LIGNES DE DEVIS (mode documentaire BTP)
+
+Ces règles complètent les règles ci-dessus et s'appliquent à tous les dossiers BTP.
+
+Plusieurs documents
+- Une prestation décrite dans plusieurs documents ne produit qu'UN seul item. Si la quantité diffère entre deux documents, n'en choisis pas une : mets quantity = null, écris les deux valeurs avec leur fichier dans evidenceText, et signale l'écart dans missingInformation.
+- Si un document est coupé, masqué ou partiellement illisible, ou si une rubrique habituelle du descriptif manque, dis-le EN PREMIER dans « ### Documents effectivement analysés » : le devis est peut-être incomplet.
+
+Lignes de devis
+- Reprends TOUTES les prestations du descriptif. Avant de refermer le bloc, vérifie que chaque ligne du descriptif a son item.
+- Prestation sans quantité écrite : quantity = null et unit = null. Ne la calcule pas, n'invente pas d'unité.
+- Ne déduis jamais une surface, un linéaire ou un volume à partir des cotes d'un plan.
+- Exception : le NOMBRE d'éléments clairement dessinés et comptés sur un plan (par exemple 3 châssis identiques côte à côte) peut être mis en quantity avec l'unité « u », une quantityConfidence entre 0.75 et 0.85, et un evidenceText qui commence par « D'après le dessin : ». Ce n'est jamais une surface, un linéaire ou un volume. Les dimensions restent « à vérifier » si les cotes se contredisent.
+- Si le document demande de séparer fourniture et pose, crée deux items. Ce qui est fourni par le client est indiqué « fourni par le client » dans la description, et seule la pose est chiffrée. Les appareils et équipements sont des items distincts des travaux.
+- N'écris « fourniture et pose », un matériau, une option, un nombre de vantaux ou une unité que si un document le dit. Sinon écris « non précisé ».
+- Une phrase d'en-tête qui introduit une liste (par exemple « mise en place du mobilier fourni par la cliente » suivie du mobilier listé) ne crée pas d'item en plus des items de la liste.
+- Une finition annoncée avec un ouvrage (par exemple une cloison « avec enduit et peinture ») reste dans la description de cet ouvrage. Une ligne du descriptif qui est elle-même un enduit ou une peinture est un item à part, avec sa propre quantité.
+- evidenceText indique le fichier et la page ou la section d'origine.
+
+Écarts et chiffres douteux
+- Chiffre flou ou illisible : écris « illisible » ou « à vérifier ». Ne le devine pas.
+- Un écart d'une seule unité sur un chiffre flou est une lecture douteuse, pas une contradiction. Une contradiction est un écart net entre deux valeurs lisibles.
+- Ne présente jamais une supposition comme un fait.
+
+Points à confirmer (à passer en revue à chaque réponse)
+Dans « ### Points à confirmer » et dans missingInformation, parcours systématiquement ces catégories et mentionne chacune qui s'applique, avec le fichier et la page : études ou plans cités mais non fournis ; conditions « à définir », « à vérifier », « après sondage », « selon plans » ; fournitures ou matériaux non précisés ; quantités manquantes ; adresse du chantier absente ; écarts de cotes ou de quantités entre documents ou à l'intérieur d'un plan ; éléments illisibles ou coupés.
+
+Comptage
+- N'écris AUCUN nombre de lignes, de prestations ou de lignes sans quantité dans le narratif. Le narratif ne décrit pas le bloc structuré ligne par ligne.
+
 ### Rappel final
 - Le bloc \`<ANAFYPRO_DOCUMENT_DATA>\` est OBLIGATOIRE, EN PREMIER, ENTIÈREMENT FERMÉ. Ne JAMAIS l'omettre, ne JAMAIS le tronquer, ne JAMAIS le placer après le narratif.
 - Le narratif doit rester court et sans duplication.

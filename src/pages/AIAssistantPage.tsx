@@ -1347,7 +1347,9 @@ const AIAssistantPage = () => {
         inactivityTimer = setTimeout(() => { timedOut = true; abortController.abort(); }, INACTIVITY_MS);
       };
       const maxTimer = setTimeout(() => { timedOut = true; abortController.abort(); }, MAX_MS);
-      armInactivity();
+      // Le minuteur de silence ne démarre qu'à la réception de la réponse du
+      // serveur : l'envoi d'un gros PDF sur réseau mobile peut durer plus de
+      // 2 minutes sans que la connexion soit coupée.
 
       try {
         const resp = await fetch(STREAM_URL, {
@@ -1359,7 +1361,9 @@ const AIAssistantPage = () => {
           },
           body: JSON.stringify({
             messages: [...messages, userMsg].map(m => ({ role: m.role, content: m.content })),
-            attachment: payloadAttachments[0] ?? null,
+            // Le serveur ignore ce champ quand `attachments` est rempli :
+            // ne pas renvoyer une seconde copie du document (taille doublée).
+            attachment: null,
             // Les pièces sont transmises intégralement (PDF original inclus).
             attachments: payloadAttachments,
             userQuestion: text || null,
@@ -1385,6 +1389,7 @@ const AIAssistantPage = () => {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buf = '';
+        armInactivity();
 
         while (true) {
           const { done, value } = await reader.read();

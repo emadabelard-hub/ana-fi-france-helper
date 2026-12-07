@@ -1018,6 +1018,12 @@ Dans « ### Points à confirmer » et dans missingInformation, parcours systéma
 Comptage
 - N'écris AUCUN nombre de lignes, de prestations ou de lignes sans quantité dans le narratif. Le narratif ne décrit pas le bloc structuré ligne par ligne.
 
+Précisions complémentaires (prioritaires sur les règles ci-dessus en cas de conflit)
+- Prestations écrites sur un plan : une annotation de plan qui décrit une prestation (isolation, enduit, membrane, couvertine, chéneau, modification de toiture, etc.) est une prestation à part entière. Crée un item pour chacune qui ne figure pas déjà dans le descriptif écrit, avec quantity = null et unit = null si aucune quantité n'est écrite. Conserve dans la description les précisions techniques écrites (épaisseurs, matériaux). Ne les écarte jamais au motif que le plan « reprend » le descriptif : seules les prestations réellement présentes dans le descriptif écrit sont des doublons.
+- Fourniture et pose séparées : quand un document écrit « séparer fourniture et pose » ou une formule équivalente, crée TOUJOURS deux items distincts, un de fourniture et un de pose, même si la phrase du document ne commence que par « Pose de ». Ne supprime jamais l'item de fourniture.
+- Éléments dessinés comptés : crée UN item par type d'élément dessiné (par exemple un item pour les 3 châssis identiques, un item pour la porte vitrée, un item pour la fenêtre), avec quantity, unit = « u », quantityConfidence entre 0.75 et 0.85, un evidenceText qui commence par « D'après le dessin : » et les dimensions écrites dans la description. Ne regroupe jamais ces éléments dans un seul item « vitrages ». Si une dimension est contradictoire, écris « à vérifier » dans la description.
+- Phrase d'en-tête : une phrase qui introduit une liste d'éléments (par exemple « mise en place du mobilier fourni par la cliente » suivie du mobilier listé) ne doit JAMAIS devenir un item. Crée uniquement les items de la liste et ajoute « fourni par la cliente » dans la description de chacun.
+
 ### Rappel final
 - Le bloc \`<ANAFYPRO_DOCUMENT_DATA>\` est OBLIGATOIRE, EN PREMIER, ENTIÈREMENT FERMÉ. Ne JAMAIS l'omettre, ne JAMAIS le tronquer, ne JAMAIS le placer après le narratif.
 - Le narratif doit rester court et sans duplication.

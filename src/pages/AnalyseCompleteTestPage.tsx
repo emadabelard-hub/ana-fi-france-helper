@@ -149,8 +149,10 @@ export default function AnalyseCompleteTestPage() {
   const docKeys = Object.keys(sr).filter(k => /^doc:\d+$/.test(k)).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
   const ga = sr['global_analysis'];
   const gaData = ga?.data ?? {};
-  const inTok = docKeys.reduce((t, k) => t + num(sr[k]?.input_tokens), 0) + num(gaData.input_tokens);
-  const outTok = docKeys.reduce((t, k) => t + num(sr[k]?.output_tokens), 0) + num(gaData.output_tokens);
+  const ql = sr['quote_lines'];
+  const qlData: any = ql?.data ?? null;
+  const inTok = docKeys.reduce((t, k) => t + num(sr[k]?.input_tokens), 0) + num(gaData.input_tokens) + num(qlData?.input_tokens);
+  const outTok = docKeys.reduce((t, k) => t + num(sr[k]?.output_tokens), 0) + num(gaData.output_tokens) + num(qlData?.output_tokens);
   const cost = (inTok * 2) / 1_000_000 + (outTok * 10) / 1_000_000;
   const report: string | undefined = gaData.reportText;
 
@@ -198,6 +200,10 @@ export default function AnalyseCompleteTestPage() {
                     <td className="p-1">global_analysis</td><td className="p-1">{ga?.status ?? '—'}</td><td className="p-1">—</td><td className="p-1">—</td><td className="p-1">—</td>
                     <td className="p-1">{gaData.input_tokens ?? '—'}</td><td className="p-1">{gaData.output_tokens ?? '—'}</td>
                   </tr>
+                  <tr className="border-b font-medium">
+                    <td className="p-1">quote_lines</td><td className="p-1">{ql?.status ?? '—'}{ql?.failure_code ? ` (${ql.failure_code})` : ''}</td><td className="p-1">—</td><td className="p-1">—</td><td className="p-1">—</td>
+                    <td className="p-1">{qlData?.input_tokens ?? '—'}</td><td className="p-1">{qlData?.output_tokens ?? '—'}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -224,6 +230,8 @@ export default function AnalyseCompleteTestPage() {
             </section>
           )}
 
+          {qlData && <QuoteLinesSection data={qlData} failureCode={ql?.failure_code ?? (qlData.status === 'failed' ? qlData.failure_code : null)} onCopy={copy} />}
+
           {job.status === 'failed' && (
             <section className="space-y-2">
               <p className="font-medium">{job.error_message || "L'analyse a échoué."}</p>
@@ -234,5 +242,75 @@ export default function AnalyseCompleteTestPage() {
         </>
       )}
     </div>
+  );
+}
+
+const QL_STATUS_LABEL: Record<string, string> = { ecrite: 'Écrite', a_preciser: 'À préciser', a_verifier: 'À vérifier', d_apres_dessin: "D'après dessin" };
+const QL_SUPPLY_LABEL: Record<string, string> = { fourniture: 'Fourniture', pose: 'Pose', fourniture_et_pose: 'Fourniture et pose', fourni_par_la_cliente: 'Fourni par la cliente' };
+const QL_LOTS = ['Dépose', 'Création et cloisons', 'Agrandissement', 'Menuiseries et portes', 'Enduits, peintures et finitions', 'Sols', 'Électricité', 'Plomberie', 'Autres prestations'];
+
+function QuoteLinesSection({ data, failureCode, onCopy }: { data: any; failureCode: string | null; onCopy: (t: string) => void }) {
+  const lines: any[] = Array.isArray(data.lines) ? data.lines : [];
+  const counts = data.counts ?? null;
+  const diags: any[] = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+  const ignored: any[] = Array.isArray(data.ignored_facts) ? data.ignored_facts : [];
+  const points: any[] = Array.isArray(data.points_to_confirm) ? data.points_to_confirm : [];
+  const errors: string[] = Array.isArray(data.errors) ? data.errors : [];
+  const lots = [...QL_LOTS.filter(l => lines.some(x => x.lot === l)), ...[...new Set(lines.map(x => x.lot))].filter(l => !QL_LOTS.includes(l))];
+  const diagText = (d: any): string => {
+    if (d.code === 'uncovered_facts') return `Faits non traités : ${(d.facts ?? []).join(', ')}`;
+    if (d.code === 'unknown_fact_ids') return `Identifiants inconnus : ${(d.facts ?? []).join(', ')}`;
+    if (d.code === 'quantity_not_in_facts') return `Quantité absente des faits (ligne ${Number(d.lineIndex) + 1}) : ${d.quantity}${d.unit ? ` ${d.unit}` : ''} — faits cités : ${(d.facts ?? []).join(', ')}`;
+    return String(d.code ?? '');
+  };
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl font-semibold">Lignes de devis (test)</h2>
+      {failureCode && (
+        <div className="border border-red-600 rounded-lg p-2">
+          <p className="font-medium">Échec de l'étape : {failureCode}</p>
+          {failureCode === 'QUOTE_LINES_INVALID_JSON' && errors.length > 0 && (
+            <ul className="list-disc pl-5">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+          )}
+        </div>
+      )}
+      {counts && (
+        <div>
+          <p>Total : <strong>{counts.total}</strong> lignes — sans quantité : <strong>{counts.withoutQuantity}</strong></p>
+          <p>{Object.keys(QL_STATUS_LABEL).map(k => `${QL_STATUS_LABEL[k]} : ${counts.byStatus?.[k] ?? 0}`).join(' — ')}</p>
+        </div>
+      )}
+      <button className="px-3 py-2 rounded-lg border border-black text-black bg-white" onClick={() => onCopy(JSON.stringify(data, null, 2))}>Copier le JSON</button>
+      {lots.map(lot => (
+        <div key={lot} className="space-y-2">
+          <h3 className="text-lg font-semibold">{lot}</h3>
+          {lines.filter(l => l.lot === lot).map((l, i) => {
+            const alert = l.status === 'a_verifier';
+            return (
+              <div key={i} className={`rounded-lg p-3 border ${alert ? 'border-orange-500 bg-orange-50' : 'border-neutral-300'}`}>
+                <p className="font-medium">{l.designation_fr}</p>
+                <p>Quantité : {l.quantity === null || l.quantity === undefined ? 'à préciser' : `${String(l.quantity).replace('.', ',')}${l.unit ? ` ${l.unit}` : ''}`}</p>
+                <p>Statut : <strong className={alert ? 'text-orange-800' : ''}>{QL_STATUS_LABEL[l.status] ?? l.status}</strong></p>
+                {l.supply && <p>Fourniture / pose : {QL_SUPPLY_LABEL[l.supply] ?? l.supply}</p>}
+                <p className="break-all">Faits sources : {(l.source_facts ?? []).join(', ')}</p>
+                {l.note && <p>Note : {l.note}</p>}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <div className="space-y-1">
+        <h3 className="text-lg font-semibold">Contrôles du code</h3>
+        {diags.length === 0 ? <p>Aucune alerte</p> : <ul className="list-disc pl-5">{diags.map((d, i) => <li key={i} className="break-all">{diagText(d)}</li>)}</ul>}
+      </div>
+      <details className="border rounded-lg p-2">
+        <summary className="cursor-pointer font-medium">Faits écartés ({ignored.length})</summary>
+        <ul className="list-disc pl-5 mt-2">{ignored.map((g, i) => <li key={i} className="break-all">{g.reason} : {(g.facts ?? []).join(', ')}</li>)}</ul>
+      </details>
+      <div className="space-y-1">
+        <h3 className="text-lg font-semibold">Points à confirmer</h3>
+        {points.length === 0 ? <p>Aucun point</p> : <ul className="list-disc pl-5">{points.map((p, i) => <li key={i} className="break-all">{p.text}{(p.facts ?? []).length ? ` — faits : ${p.facts.join(', ')}` : ''}</li>)}</ul>}
+      </div>
+    </section>
   );
 }

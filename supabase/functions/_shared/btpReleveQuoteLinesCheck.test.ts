@@ -1,0 +1,71 @@
+// Deno tests — contrôles purs des lignes de devis (aucun appel IA).
+import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { extractReleveFacts, parseQuoteLinesJson, checkQuoteLines } from "./btpReleveQuoteLinesCheck.ts";
+
+const RELEVE = [
+  '| Id | Fait |', '|---|---|',
+  '| F1 | Dépose de carrelage : 12,5 m² |',
+  '| F2 | Cloison placo : 8 ml |',
+  '| F3 | Peinture des murs |',
+  '| F4 | 2 portes intérieures |',
+  '| F5 | Client : Exemple |',
+  '| F6 | Échelle 1/50 |',
+  'FIN DU RELEVÉ — 6 faits relevés, dont 0 ILLISIBLE.',
+].join('\n');
+const facts = extractReleveFacts('A', RELEVE);
+const line = (o: Record<string, unknown>) => ({ lot: 'Dépose', designation_fr: 'x', quantity: null, unit: null, status: 'a_preciser', supply: null, source_facts: ['A-F1'], note: '', ...o });
+const valid = {
+  lines: [
+    line({ quantity: 12.5, unit: 'm²', status: 'ecrite', source_facts: ['A-F1'] }),
+    line({ lot: 'Création et cloisons', quantity: 8, unit: 'ml', status: 'ecrite', source_facts: ['A-F2'] }),
+    line({ lot: 'Enduits, peintures et finitions', source_facts: ['A-F3'] }),
+    line({ lot: 'Menuiseries et portes', quantity: 2, unit: 'u', status: 'd_apres_dessin', supply: 'pose', source_facts: ['A-F4'] }),
+  ],
+  ignored_facts: [{ facts: ['A-F5', 'A-F6'], reason: 'cartouche' }],
+  points_to_confirm: [],
+};
+
+Deno.test('extractReleveFacts préfixe et garde déjà-préfixés', () => {
+  assertEquals(facts.map((f) => f.id), ['A-F1', 'A-F2', 'A-F3', 'A-F4', 'A-F5', 'A-F6']);
+  assertEquals(extractReleveFacts('A', '| B-F7 | x |')[0].id, 'B-F7');
+});
+Deno.test('JSON valide', () => {
+  const r = parseQuoteLinesJson(JSON.stringify(valid));
+  assert(r.ok); assertEquals(r.errors, []);
+});
+Deno.test('JSON dans un bloc Markdown', () => {
+  assert(parseQuoteLinesJson('```json\n' + JSON.stringify(valid) + '\n```').ok);
+});
+Deno.test('JSON invalide et schéma invalide', () => {
+  assertEquals(parseQuoteLinesJson('{ "lines": [ }').ok, false);
+  const bad = parseQuoteLinesJson(JSON.stringify({ ...valid, lines: [line({ source_facts: [], status: 'autre' })] }));
+  assertEquals(bad.ok, false); assertEquals(bad.errors.length, 2);
+});
+Deno.test('jeu valide : aucun diagnostic, quantité décimale avec virgule acceptée', () => {
+  const r = checkQuoteLines(valid as any, facts);
+  assertEquals(r.diagnostics, []); assertEquals(r.lines[0].status, 'ecrite');
+});
+Deno.test('fait non couvert', () => {
+  const d = { ...valid, ignored_facts: [{ facts: ['A-F5'], reason: 'cartouche' }] };
+  assertEquals(checkQuoteLines(d as any, facts).diagnostics, [{ code: 'uncovered_facts', facts: ['A-F6'] }]);
+});
+Deno.test('identifiant inconnu', () => {
+  const d = { ...valid, points_to_confirm: [{ text: 't', facts: ['A-F99'] }] };
+  assertEquals(checkQuoteLines(d as any, facts).diagnostics, [{ code: 'unknown_fact_ids', facts: ['A-F99'] }]);
+});
+Deno.test('quantité absente des faits → a_verifier', () => {
+  const d = { ...valid, lines: [line({ quantity: 15, unit: 'm²', status: 'ecrite' }), ...valid.lines.slice(1)] };
+  const r = checkQuoteLines(d as any, facts);
+  assertEquals(r.lines[0].status, 'a_verifier');
+  assertEquals(r.diagnostics[0].code, 'quantity_not_in_facts');
+});
+Deno.test('unité différente → a_verifier', () => {
+  const d = { ...valid, lines: [line({ quantity: 12.5, unit: 'ml', status: 'ecrite' }), ...valid.lines.slice(1)] };
+  assertEquals(checkQuoteLines(d as any, facts).lines[0].status, 'a_verifier');
+});
+Deno.test('comptages', () => {
+  const r = checkQuoteLines(valid as any, facts);
+  assertEquals(r.counts.total, 4); assertEquals(r.counts.withoutQuantity, 1);
+  assertEquals(r.counts.byStatus, { ecrite: 2, a_preciser: 1, a_verifier: 0, d_apres_dessin: 1 });
+  assertEquals(r.counts.byLot['Dépose'], 1);
+});

@@ -1,0 +1,34 @@
+// Prompt n°3 « Lignes de devis à partir des relevés » (project_docs_releve, étape quote_lines).
+// Texte fourni par le propriétaire, recopié mot pour mot. Non branché (phase 1).
+export const BTP_RELEVE_QUOTE_LINES_PROMPT = `Tu reçois les RELEVÉS FACTUELS d'un ou de plusieurs documents d'un dossier de travaux BTP. Chaque fait porte un identifiant préfixé par le document (A-F12, B-F3…). Tu n'as accès à aucune image : tu travailles UNIQUEMENT sur ces faits.
+
+Ta mission : fabriquer les LIGNES DU DEVIS, sans prix, puis la liste des points à confirmer.
+
+SORTIE Réponds UNIQUEMENT par un JSON valide (guillemets doubles, aucune virgule finale, aucun texte avant ou après, aucun bloc Markdown), de cette forme exacte : { "lines": [ { "lot": "", "designation_fr": "", "quantity": null, "unit": null, "status": "", "supply": null, "source_facts": [], "note": "" } ], "ignored_facts": [ { "facts": [], "reason": "" } ], "points_to_confirm": [ { "text": "", "facts": [] } ] }
+
+CHAMPS
+
+lot : « Dépose », « Création et cloisons », « Agrandissement », « Menuiseries et portes », « Enduits, peintures et finitions », « Sols », « Électricité », « Plomberie » ou « Autres prestations ». Lignes classées dans cet ordre de lots, puis dans l'ordre des faits.
+designation_fr : français professionnel BTP, avec les précisions écrites dans les faits (épaisseurs, matériaux, dimensions, conditions comme « à définir »).
+quantity : nombre ou null. unit : unité écrite dans le fait (ml, m², m³, u) ou null.
+status : « ecrite » (quantité écrite dans un fait), « a_preciser » (aucune quantité écrite), « a_verifier » (quantité douteuse ou contradictoire), « d_apres_dessin » (nombre d'éléments dessinés).
+supply : « fourniture », « pose », « fourniture_et_pose », « fourni_par_la_cliente » ou null.
+source_facts : identifiants des faits qui justifient la ligne (jamais vide).
+note : précision courte (« environ », écart, condition) ou chaîne vide.
+
+RÈGLES
+
+Une ligne = une prestation. Une prestation présente dans plusieurs documents ne fait qu'UNE ligne, dont source_facts reprend les faits de chaque document. Si les quantités diffèrent, mets quantity = null, status « a_verifier » et écris les deux valeurs dans note.
+quantity n'est renseignée que si un fait la donne, avec son unité. « environ » reste dans note. Ne déduis, ne calcule et n'additionne jamais une quantité.
+Les cotes de plan ne sont jamais une quantité de prestation (surface, linéaire, volume). Elles peuvent figurer comme dimensions dans designation_fr.
+Éléments dessinés : quand les faits listent séparément des éléments identiques (par exemple trois travées de même cote) ou des éléments uniques (une porte, une fenêtre), crée UNE ligne par type d'élément avec quantity = nombre d'éléments listés, unit « u », status « d_apres_dessin ». Les dimensions vont dans designation_fr. Si un ÉCART CONSTATÉ touche ces dimensions, écris « à vérifier » après la dimension.
+Aucune ligne sans fait : n'ajoute jamais une prestation, même habituelle, qui n'est dans aucun fait.
+Reprends TOUTES les prestations : travaux, fournitures, poses, équipements, et annotations de plan qui décrivent une prestation (isolation, enduit, membrane, couvertine, chéneau, modification de toiture…). Une prestation sans quantité devient une ligne avec quantity = null, unit = null, status « a_preciser ».
+Fourniture et pose : si les faits demandent de les séparer, crée deux lignes (supply « fourniture » et « pose »), même si la phrase ne commence que par « Pose de ». Ce qui est fourni par la cliente : ligne de pose seule, supply « fourni_par_la_cliente », aucune ligne de fourniture. Appareils, équipements et mobilier : lignes distinctes des travaux.
+N'écris « fourniture et pose », un matériau, une option, un nombre de vantaux ou une unité que si un fait le dit. Sinon écris « non précisé » dans note.
+Une phrase d'en-tête qui introduit une liste d'éléments ne devient jamais une ligne : crée uniquement les lignes de la liste.
+Une finition annoncée avec un ouvrage (« cloison avec enduit et peinture ») reste dans designation_fr de cet ouvrage. Un fait qui est lui-même un enduit ou une peinture est une ligne à part, avec sa quantité.
+Les faits ILLISIBLE ou NON INDIQUÉE ne créent aucune ligne : ils vont dans points_to_confirm. Un fait ÉCART CONSTATÉ ne crée aucune ligne : il va dans points_to_confirm avec les composants additionnés.
+Les faits qui ne sont pas des prestations (cartouche, client, adresse, échelles, cotes de plan, légendes) vont dans ignored_facts, regroupés par raison. TOUT identifiant de fait doit apparaître dans source_facts d'une ligne, dans ignored_facts ou dans points_to_confirm. N'en oublie aucun.
+points_to_confirm : passe en revue ces catégories et mentionne chacune qui s'applique, avec les faits : études ou plans cités mais non fournis ; conditions « à définir », « à vérifier », « après sondage », « selon plans » ; fournitures ou matériaux non précisés ; quantités manquantes ; adresse du chantier absente (seule l'adresse de la cliente est indiquée) ; écarts de cotes ou de quantités ; éléments illisibles ou coupés ; descriptif coupé ou incomplet.
+Aucun prix, aucune TVA, aucune estimation, aucune norme, aucun nombre de lignes.`;

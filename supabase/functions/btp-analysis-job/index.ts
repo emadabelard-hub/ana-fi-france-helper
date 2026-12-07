@@ -13,6 +13,8 @@ import { buildProjectFactsDossier, type ProjectFactsDossier } from '../_shared/b
 import { runGlobalAnalysis, type GlobalAnalysisMessages } from '../_shared/btpGlobalAnalysisPrompt.ts';
 import { BTP_PROJECT_RELEVE_FACTUEL_PROMPT } from '../_shared/btpRelevePrompt.ts';
 import { BTP_RELEVE_GLOBAL_ANALYSIS_PROMPT } from '../_shared/btpReleveGlobalAnalysisPrompt.ts';
+import { BTP_RELEVE_QUOTE_LINES_PROMPT } from '../_shared/btpReleveQuoteLinesPrompt.ts';
+import { extractReleveFacts, parseQuoteLinesJson, checkQuoteLines } from '../_shared/btpReleveQuoteLinesCheck.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -32,6 +34,7 @@ const DOCX_MAX_ROWS = 2000;
 const RELEVE_MAX_DOCUMENTS = 8;
 const RELEVE_DOC_MAX_TOKENS = 20000;
 const RELEVE_GLOBAL_MAX_TOKENS = 16000;
+const RELEVE_QUOTE_LINES_MAX_TOKENS = 16000;
 const RELEVE_INTERRUPTED_MESSAGE = 'Analyse interrompue — vous pouvez la reprendre';
 
 const json = (body: unknown, status = 200) =>
@@ -1061,6 +1064,7 @@ export function nextStepProjectDocsReleve(stepResults: Record<string, unknown> |
     for (let i = 0; i < docCount; i++) if ((sr[`doc:${i}`] as any)?.status === 'failed') return `doc:${i}`;
     return 'global_analysis';
   }
+  if (!('quote_lines' in sr)) return 'quote_lines';
   if (!('final' in sr)) return 'finalize';
   return 'completed';
 }
@@ -1220,16 +1224,80 @@ async function workProjectDocsReleve(
       const ok = await db.rpc('commit_analysis_step', {
         _job_id: jobId, _owner: owner, _step: 'global_analysis',
         _result: { status: 'completed', data: { status: 'completed', reportText, ...usage } },
-        _progress: 97, _current_step: 'finalize', _status: 'queued',
+        _progress: 95, _current_step: 'quote_lines', _status: 'queued',
       });
       if (ok.error) throw new Error(ok.error.message);
       if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
       triggerNext(db, jobId).catch(() => {});
       return json({ jobId, executed: 'global_analysis', status: 'queued' });
     }
+    if (step === 'quote_lines') {
+      const ga0 = stepResults.global_analysis as any;
+      if (ga0?.data?.status !== 'completed') throw new TerminalStepError('Analyse globale non terminée : lignes de devis non lancées.');
+      for (let i = 0; i < documents.length; i++) {
+        if ((stepResults[`doc:${i}`] as any)?.status !== 'completed') {
+          throw new TerminalStepError(`Document ${i} non terminé : lignes de devis non lancées.`);
+        }
+      }
+      const blocks = documents.map((d, i) => {
+        const r = stepResults[`doc:${i}`] as any;
+        const bar = '════════════════════════════════════════';
+        return `${bar}\nRELEVÉ ${docLetter(i)} — ${d.fileName} — ${r.factsCount} faits\n${bar}\n${r.releveText}`;
+      }).join('\n\n');
+      startHeartbeat();
+      const call = await callReleve(RELEVE_QUOTE_LINES_MAX_TOKENS, [
+        { role: 'system', content: BTP_RELEVE_QUOTE_LINES_PROMPT },
+        { role: 'user', content: blocks },
+      ]);
+      stopHeartbeat();
+      if (leaseLost) throw new Error('Lease perdu pendant les lignes de devis.');
+      const tokens = { input_tokens: call.inputTokens, output_tokens: call.outputTokens, stop_reason: call.stopReason };
+      const raw = call.text.trim();
+      const truncated = call.stopReason === 'max_tokens' || call.stopReason === 'length';
+      let failure: { code: string; errors?: string[] } | null = null;
+      let parsed: ReturnType<typeof parseQuoteLinesJson> | null = null;
+      if (truncated) failure = { code: 'output_truncated' };
+      else if (!raw) failure = { code: 'response_empty' };
+      else {
+        parsed = parseQuoteLinesJson(raw);
+        if (!parsed.ok) failure = { code: 'QUOTE_LINES_INVALID_JSON', errors: parsed.errors };
+      }
+      if (failure || !parsed?.data) {
+        const f = failure ?? { code: 'QUOTE_LINES_INVALID_JSON' };
+        const ok = await db.rpc('commit_analysis_step', {
+          _job_id: jobId, _owner: owner, _step: 'quote_lines',
+          _result: { status: 'failed', failure_code: f.code, data: { status: 'failed', failure_code: f.code, errors: f.errors ?? [], tokens, ...tokens } },
+          _progress: Number(job.progress ?? 0), _current_step: 'quote_lines', _status: 'failed',
+        });
+        if (ok.error) throw new Error(ok.error.message);
+        if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+        await markReleveInterrupted(db, jobId);
+        return json({ jobId, executed: 'quote_lines', status: 'failed', failure: f.code });
+      }
+      const facts = documents.flatMap((_d, i) =>
+        extractReleveFacts(docLetter(i), String((stepResults[`doc:${i}`] as any)?.releveText ?? '')));
+      const checked = checkQuoteLines(parsed.data, facts);
+      const ok = await db.rpc('commit_analysis_step', {
+        _job_id: jobId, _owner: owner, _step: 'quote_lines',
+        _result: {
+          status: 'completed',
+          data: {
+            status: 'completed', lines: checked.lines, ignored_facts: parsed.data.ignored_facts,
+            points_to_confirm: parsed.data.points_to_confirm, diagnostics: checked.diagnostics,
+            counts: checked.counts, tokens, ...tokens,
+          },
+        },
+        _progress: 97, _current_step: 'finalize', _status: 'queued',
+      });
+      if (ok.error) throw new Error(ok.error.message);
+      if (ok.data !== true) return json({ skipped: true, reason: 'lease_lost_or_duplicate' });
+      triggerNext(db, jobId).catch(() => {});
+      return json({ jobId, executed: 'quote_lines', status: 'queued' });
+    }
     if (step === 'finalize') {
       const ga = stepResults.global_analysis as any;
       if (ga?.data?.status !== 'completed') throw new TerminalStepError('Analyse globale non terminée.');
+      if ((stepResults.quote_lines as any)?.data?.status !== 'completed') throw new TerminalStepError('Lignes de devis non terminées.');
       const ok = await db.rpc('commit_analysis_step', {
         _job_id: jobId, _owner: owner, _step: 'final',
         _result: { kind: 'project_releve_ready', data: { analysisStep: 'global_analysis' } },

@@ -31,4 +31,11 @@ Une finition annoncée avec un ouvrage (« cloison avec enduit et peinture ») r
 Les faits ILLISIBLE ou NON INDIQUÉE ne créent aucune ligne : ils vont dans points_to_confirm. Un fait ÉCART CONSTATÉ ne crée aucune ligne : il va dans points_to_confirm avec les composants additionnés.
 Les faits qui ne sont pas des prestations (cartouche, client, adresse, échelles, cotes de plan, légendes) vont dans ignored_facts, regroupés par raison. TOUT identifiant de fait doit apparaître dans source_facts d'une ligne, dans ignored_facts ou dans points_to_confirm. N'en oublie aucun.
 points_to_confirm : passe en revue ces catégories et mentionne chacune qui s'applique, avec les faits : études ou plans cités mais non fournis ; conditions « à définir », « à vérifier », « après sondage », « selon plans » ; fournitures ou matériaux non précisés ; quantités manquantes ; adresse du chantier absente (seule l'adresse de la cliente est indiquée) ; écarts de cotes ou de quantités ; éléments illisibles ou coupés ; descriptif coupé ou incomplet.
-Aucun prix, aucune TVA, aucune estimation, aucune norme, aucun nombre de lignes.`;
+Aucun prix, aucune TVA, aucune estimation, aucune norme, aucun nombre de lignes.
+
+BREVETÉ ET FORMAT (obligatoire)
+- JSON compact : un objet de lines par ligne de texte, sans indentation ni ligne vide.
+- designation_fr : 20 mots au maximum, sans répéter le lot ni l'unité. note : 10 mots au maximum, chaîne vide si rien à signaler.
+- ignored_facts : une entrée par groupe de faits de même nature ; reason : 10 mots au maximum.
+- points_to_confirm : un seul point par sujet, 30 mots au maximum chacun ; ne répète jamais un même point.
+- N'écris jamais deux lignes pour la même prestation.`;

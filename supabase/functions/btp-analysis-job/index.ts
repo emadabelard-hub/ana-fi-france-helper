@@ -34,7 +34,7 @@ const DOCX_MAX_ROWS = 2000;
 const RELEVE_MAX_DOCUMENTS = 8;
 const RELEVE_DOC_MAX_TOKENS = 20000;
 const RELEVE_GLOBAL_MAX_TOKENS = 16000;
-const RELEVE_QUOTE_LINES_MAX_TOKENS = 16000;
+const RELEVE_QUOTE_LINES_MAX_TOKENS = 20000;
 const RELEVE_INTERRUPTED_MESSAGE = 'Analyse interrompue — vous pouvez la reprendre';
 
 const json = (body: unknown, status = 200) =>
@@ -1264,9 +1264,21 @@ async function workProjectDocsReleve(
       }
       if (failure || !parsed?.data) {
         const f = failure ?? { code: 'QUOTE_LINES_INVALID_JSON' };
+        const partial = (f.code === 'output_truncated' || f.code === 'QUOTE_LINES_INVALID_JSON')
+          ? (() => {
+            const lots = [...raw.matchAll(/"lot"\s*:\s*"((?:[^"\\]|\\.)*)"/g)];
+            return {
+              chars: raw.length,
+              approx_line_count: raw.split('"designation_fr"').length - 1,
+              last_lot: lots.length ? lots[lots.length - 1][1] : null,
+              raw_head: raw.slice(0, 4000),
+              raw_tail: raw.slice(-4000),
+            };
+          })()
+          : undefined;
         const ok = await db.rpc('commit_analysis_step', {
           _job_id: jobId, _owner: owner, _step: 'quote_lines',
-          _result: { status: 'failed', failure_code: f.code, data: { status: 'failed', failure_code: f.code, errors: f.errors ?? [], tokens, ...tokens } },
+          _result: { status: 'failed', failure_code: f.code, data: { status: 'failed', failure_code: f.code, errors: f.errors ?? [], tokens, ...tokens, ...(partial ? { partial } : {}) } },
           _progress: Number(job.progress ?? 0), _current_step: 'quote_lines', _status: 'failed',
         });
         if (ok.error) throw new Error(ok.error.message);

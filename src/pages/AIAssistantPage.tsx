@@ -1520,7 +1520,9 @@ const AIAssistantPage = () => {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
-      armIdle();
+      // Le minuteur de silence démarre à la réponse du serveur, pas pendant
+      // l'envoi des pièces (gros PDF sur réseau mobile). Le garde-fou de
+      // 5 minutes reste actif.
       const resp = await fetch(STREAM_URL, {
         method: 'POST',
         signal: abortController.signal,
@@ -1556,6 +1558,7 @@ const AIAssistantPage = () => {
       const decoder = new TextDecoder();
       let buf = '';
       let streamDone = false;
+      armIdle();
       readStream: while (true) {
         const { done, value } = await reader.read();
         if (done) break;

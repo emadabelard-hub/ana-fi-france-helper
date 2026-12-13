@@ -222,6 +222,8 @@ export default function AnalyseCompleteTestPage() {
               </details>); })}
           </section>
 
+          {qlData && <QuoteLinesSection data={qlData} failureCode={ql?.failure_code ?? (qlData.status === 'failed' ? qlData.failure_code : null)} onCopy={copy} />}
+
           {report && (
             <section className="space-y-2">
               <h2 className="text-xl font-semibold">Rapport final</h2>
@@ -229,8 +231,6 @@ export default function AnalyseCompleteTestPage() {
               <div className="prose max-w-none text-black"><ReactMarkdown remarkPlugins={[remarkGfm]}>{report}</ReactMarkdown></div>
             </section>
           )}
-
-          {qlData && <QuoteLinesSection data={qlData} failureCode={ql?.failure_code ?? (qlData.status === 'failed' ? qlData.failure_code : null)} onCopy={copy} />}
 
           {job.status === 'failed' && (
             <section className="space-y-2">

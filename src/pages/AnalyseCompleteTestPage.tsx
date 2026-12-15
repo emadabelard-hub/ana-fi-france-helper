@@ -39,6 +39,7 @@ export default function AnalyseCompleteTestPage() {
   const [job, setJob] = useState<Job | null>(null);
   const [starting, setStarting] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
 
@@ -145,6 +146,18 @@ export default function AnalyseCompleteTestPage() {
     setResuming(false);
   };
 
+  const rerunQuoteLines = async () => {
+    if (!job || rerunning) return;
+    setRerunning(true); setNotice(null);
+    try {
+      const { data: ok, error } = await supabase.rpc('rerun_quote_lines' as any, { _job_id: job.id });
+      if (error) { console.error('[AnalyseComplete] relance lignes de devis', error.message); setNotice(error.message); return; }
+      if (ok !== true) { setNotice('Relance des lignes de devis refusée pour ce job.'); return; }
+      const { data } = await supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', job.id).maybeSingle();
+      if (data) setJob(data as Job);
+    } finally { setRerunning(false); }
+  };
+
   const sr = job?.step_results || {};
   const docKeys = Object.keys(sr).filter(k => /^doc:\d+$/.test(k)).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
   const ga = sr['global_analysis'];
@@ -237,6 +250,9 @@ export default function AnalyseCompleteTestPage() {
               <p className="font-medium">{job.error_message || "L'analyse a échoué."}</p>
               <button className={btnMain} disabled={resuming} onClick={resume}>Reprendre l'analyse</button>
             </section>
+          )}
+          {(job.status === 'failed' || job.status === 'completed') && gaData.status === 'completed' && (
+            <button className={btn} disabled={rerunning} onClick={rerunQuoteLines}>Relancer les lignes de devis</button>
           )}
           {(job.status === 'failed' || job.status === 'completed') && <button className={btn} onClick={reset}>Nouvelle analyse</button>}
         </>

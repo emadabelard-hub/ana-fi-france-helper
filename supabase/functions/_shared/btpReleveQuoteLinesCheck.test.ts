@@ -82,3 +82,17 @@ Deno.test('« 6 m linéaires environs » + ligne 6 m² → quantity_not_in_facts
 Deno.test('« 2ml » + ligne 2 ml → aucun diagnostic quantity_not_in_facts', () => {
   assertEquals(hasQtyDiag(mlData({ quantity: 2, unit: 'ml', source_facts: ['A-F2'] })), false);
 });
+
+const DECIMAL_FACTS = extractReleveFacts('A', ['| F1 | 4,20 ml x 2,50 m |', '| F2 | 56,40 m² |', '| F3 | 17 ml |'].join('\n'));
+Deno.test('« 4,20 ml x 2,50 m » + ligne 4.2 ml → aucun diagnostic quantity_not_in_facts', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 4.2, unit: 'ml', source_facts: ['A-F1'] }), DECIMAL_FACTS), false);
+});
+Deno.test('« 56,40 m² » + ligne 56.4 m² → aucun diagnostic quantity_not_in_facts', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 56.4, unit: 'm²', source_facts: ['A-F2'] }), DECIMAL_FACTS), false);
+});
+Deno.test('« 4,20 ml » + ligne 4.5 ml → quantity_not_in_facts conservé', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 4.5, unit: 'ml', source_facts: ['A-F1'] }), DECIMAL_FACTS), true);
+});
+Deno.test('« 17 ml » + ligne 17 ml → aucun diagnostic quantity_not_in_facts', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 17, unit: 'ml', source_facts: ['A-F3'] }), DECIMAL_FACTS), false);
+});

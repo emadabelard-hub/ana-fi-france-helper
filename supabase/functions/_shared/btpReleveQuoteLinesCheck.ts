@@ -88,11 +88,9 @@ function normUnit(u: string | null): string | null {
   return s;
 }
 function numberAppears(n: number, text: string): boolean {
-  const dot = String(n);
-  const variants = new Set([dot, dot.replace('.', ',')]);
-  for (const v of variants) {
-    const esc = v.replace(/[.]/g, '\\.');
-    if (new RegExp(`(?<![\\d.,])${esc}(?![\\d]|[.,]\\d)`).test(text)) return true;
+  const numbers = text.matchAll(/(?<![\d.,])\d+(?:[.,]\d+)?(?![\d]|[.,]\d)/g);
+  for (const match of numbers) {
+    if (Number(match[0].replace(',', '.')) === n) return true;
   }
   return false;
 }

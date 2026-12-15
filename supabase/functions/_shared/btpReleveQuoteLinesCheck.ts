@@ -74,7 +74,7 @@ export function parseQuoteLinesJson(raw: string): { ok: boolean; data?: QuoteLin
 }
 
 const UNIT_PATTERNS: Record<string, RegExp> = {
-  ml: /(?:^|[^a-zà-ÿ])(?:ml|m\.l\.?|m[eè]tres?\s+lin[ée]aires?)(?![a-zà-ÿ])/i,
+  ml: /(?:^|[^a-zà-ÿ])(?:ml|m\.l\.?|m\s+lin[ée]aires?|m[eè]tres?\s+lin[ée]aires?)(?![a-zà-ÿ])/i,
   'm²': /(?:m²|m2(?!\d)|m[eè]tres?\s+carr[ée]s?)/i,
   'm³': /(?:m³|m3(?!\d)|m[eè]tres?\s+cubes?)/i,
 };

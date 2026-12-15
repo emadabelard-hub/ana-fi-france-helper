@@ -69,3 +69,16 @@ Deno.test('comptages', () => {
   assertEquals(r.counts.byStatus, { ecrite: 2, a_preciser: 1, a_verifier: 0, d_apres_dessin: 1 });
   assertEquals(r.counts.byLot['Dépose'], 1);
 });
+
+const ML_FACTS = extractReleveFacts('A', ['| F1 | 6 m linéaires environs |', '| F2 | 2ml |'].join('\n'));
+const mlData = (o: Record<string, unknown>) => ({ lines: [line({ status: 'ecrite', ...o })], ignored_facts: [], points_to_confirm: [] });
+const hasQtyDiag = (d: unknown, f = ML_FACTS) => checkQuoteLines(d as any, f).diagnostics.some((x) => x.code === 'quantity_not_in_facts');
+Deno.test('« 6 m linéaires environs » + ligne 6 ml → aucun quantity_not_in_facts', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 6, unit: 'ml', source_facts: ['A-F1'] })), false);
+});
+Deno.test('« 6 m linéaires environs » + ligne 6 m² → quantity_not_in_facts conservé', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 6, unit: 'm²', source_facts: ['A-F1'] })), true);
+});
+Deno.test('« 2ml » + ligne 2 ml → aucun diagnostic quantity_not_in_facts', () => {
+  assertEquals(hasQtyDiag(mlData({ quantity: 2, unit: 'ml', source_facts: ['A-F2'] })), false);
+});

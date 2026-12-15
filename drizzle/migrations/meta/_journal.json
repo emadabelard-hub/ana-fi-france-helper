@@ -57,6 +57,13 @@
       "when": 1797351088178,
       "tag": "0007_rerun_quote_lines",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797356072202,
+      "tag": "0008_rerun_quote_lines_finalize",
+      "breakpoints": true
     }
   ]
 }

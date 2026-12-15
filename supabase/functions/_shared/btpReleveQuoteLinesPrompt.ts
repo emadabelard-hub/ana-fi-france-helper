@@ -38,4 +38,10 @@ BREVETÉ ET FORMAT (obligatoire)
 - designation_fr : 20 mots au maximum, sans répéter le lot ni l'unité. note : 10 mots au maximum, chaîne vide si rien à signaler.
 - ignored_facts : une entrée par groupe de faits de même nature ; reason : 10 mots au maximum.
 - points_to_confirm : un seul point par sujet, 30 mots au maximum chacun ; ne répète jamais un même point.
-- N'écris jamais deux lignes pour la même prestation.`;
+- N'écris jamais deux lignes pour la même prestation.
+
+PRÉCISIONS V1.2 (elles priment sur toute règle précédente en cas de conflit)
+1. Statut : une quantité écrite dans le texte d'un document (descriptif, CCTP, notice) est « ecrite », même si un plan la confirme ou la répète. Le statut « d_apres_dessin » s'applique seulement à une quantité qui n'apparaît que sur un dessin et dans aucun texte.
+2. Lots : si le descriptif est découpé en rubriques ou chapitres (titres, numéros), reprends ces rubriques comme lots, dans leur ordre. N'utilise la liste de lots par défaut que si le descriptif n'a aucune rubrique. Si le dossier demande de séparer certains travaux (par exemple travaux énergétiques et travaux ordinaires), ils ont leurs propres lots et ne sont jamais mélangés avec d'autres.
+3. Contenu « compris » : un fait introduit par « compris », « comprenant », « inclus » ou « y compris » qui détaille ce qu'un ouvrage comprend n'est pas une ligne séparée. Mets son contenu dans la note de la ligne de l'ouvrage, ou dans ignored_facts avec la raison « compris dans » suivie de la désignation de l'ouvrage.
+4. Points à confirmer : n'écris jamais un écart ou une contradiction que tu as calculé ou déduit toi-même. Un écart n'est signalé que si un fait porte la mention ÉCART CONSTATÉ, ou si deux faits écrivent des valeurs différentes pour la même chose. Ne demande pas de vérifier un total dont l'addition des valeurs écrites est exacte. Ne signale pas l'absence d'un document que le dossier ne mentionne pas.`;

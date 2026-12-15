@@ -33,7 +33,7 @@ const DOCX_MAX_ROWS = 2000;
 // « Analyse complète » (project_docs_releve).
 const RELEVE_MAX_DOCUMENTS = 8;
 const RELEVE_DOC_MAX_TOKENS = 20000;
-const RELEVE_GLOBAL_MAX_TOKENS = 16000;
+const RELEVE_GLOBAL_MAX_TOKENS = 24000;
 const RELEVE_QUOTE_LINES_MAX_TOKENS = 20000;
 const RELEVE_INTERRUPTED_MESSAGE = 'Analyse interrompue — vous pouvez la reprendre';
 

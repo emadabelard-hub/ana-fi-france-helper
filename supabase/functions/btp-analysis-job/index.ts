@@ -1071,8 +1071,8 @@ export function nextStepProjectDocsReleve(stepResults: Record<string, unknown> |
 
 const docLetter = (i: number) => String.fromCharCode(65 + i);
 
-async function callReleve(maxTokens: number, messages: unknown[]): Promise<ReleveCall> {
-  const resp = await anthropicCompatFetch({ body: JSON.stringify({ max_tokens: maxTokens, messages }) });
+async function callReleve(maxTokens: number, messages: unknown[], extra?: Record<string, unknown>): Promise<ReleveCall> {
+  const resp = await anthropicCompatFetch({ body: JSON.stringify({ max_tokens: maxTokens, messages, ...extra }) });
   if (!resp.ok) {
     const t = (await resp.text()).slice(0, 300);
     if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
@@ -1248,7 +1248,7 @@ async function workProjectDocsReleve(
       const call = await callReleve(RELEVE_QUOTE_LINES_MAX_TOKENS, [
         { role: 'system', content: BTP_RELEVE_QUOTE_LINES_PROMPT },
         { role: 'user', content: blocks },
-      ]);
+      ], { thinking: { type: 'between_tools' } });
       stopHeartbeat();
       if (leaseLost) throw new Error('Lease perdu pendant les lignes de devis.');
       const tokens = { input_tokens: call.inputTokens, output_tokens: call.outputTokens, stop_reason: call.stopReason };

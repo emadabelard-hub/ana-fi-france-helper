@@ -84,6 +84,7 @@ function openaiToAnthropic(body: AnyObj): AnyObj {
   if (body.top_p != null) anth.top_p = body.top_p;
   if (body.stop) anth.stop_sequences = Array.isArray(body.stop) ? body.stop : [body.stop];
   if (body.stream) anth.stream = true;
+  if (body.thinking != null) anth.thinking = body.thinking;
 
   // tools translation
   if (Array.isArray(body.tools) && body.tools.length) {

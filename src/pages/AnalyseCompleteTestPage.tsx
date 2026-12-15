@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { toServerDoc } from '@/pages/ProjectAnalysisPage';
+import { buildClientMessage } from '@/lib/btpClientMessage';
 
 // Page de test cachée « Analyse complète » (kind = project_docs_releve), réservée à l'administrateur.
 
@@ -236,6 +237,7 @@ export default function AnalyseCompleteTestPage() {
           </section>
 
           {qlData && <QuoteLinesSection data={qlData} failureCode={ql?.failure_code ?? (qlData.status === 'failed' ? qlData.failure_code : null)} onCopy={copy} />}
+          {ql?.status === 'completed' && <ClientMessageSection data={qlData} />}
 
           {report && (
             <section className="space-y-2">
@@ -327,6 +329,25 @@ function QuoteLinesSection({ data, failureCode, onCopy }: { data: any; failureCo
         <h3 className="text-lg font-semibold">Points à confirmer</h3>
         {points.length === 0 ? <p>Aucun point</p> : <ul className="list-disc pl-5">{points.map((p, i) => <li key={i} className="break-all">{p.text}{(p.facts ?? []).length ? ` — faits : ${p.facts.join(', ')}` : ''}</li>)}</ul>}
       </div>
+    </section>
+  );
+}
+
+function ClientMessageSection({ data }: { data: any }) {
+  const message = buildClientMessage(data);
+  const [text, setText] = useState(message ?? '');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { setText(message ?? ''); setCopied(false); }, [message]);
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl font-semibold">Message au client (test)</h2>
+      {message === null ? <p>Aucun point à confirmer</p> : (<>
+        <textarea className="w-full min-h-[320px] rounded-lg border border-neutral-300 p-3 text-base text-black bg-white" value={text} onChange={e => { setText(e.target.value); setCopied(false); }} />
+        <div className="flex items-center gap-3">
+          <button className={btn} onClick={() => { copy(text); setCopied(true); }}>Copier le message</button>
+          {copied && <span>Message copié</span>}
+        </div>
+      </>)}
     </section>
   );
 }

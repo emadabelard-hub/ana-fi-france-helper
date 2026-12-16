@@ -341,7 +341,7 @@ function ClientMessageSection({ data }: { data: any }) {
   return (
     <section className="space-y-3">
       <h2 className="text-xl font-semibold">Message au client (test)</h2>
-      {message === null ? <p>Aucun point à confirmer</p> : (<>
+      {message === null ? <p>Aucune question à poser au client</p> : (<>
         <textarea className="w-full min-h-[320px] rounded-lg border border-neutral-300 p-3 text-base text-black bg-white" value={text} onChange={e => { setText(e.target.value); setCopied(false); }} />
         <div className="flex items-center gap-3">
           <button className={btn} onClick={() => { copy(text); setCopied(true); }}>Copier le message</button>

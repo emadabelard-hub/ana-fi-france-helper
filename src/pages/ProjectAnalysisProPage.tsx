@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { supabase } from '@/integrations/supabase/client';
@@ -36,6 +37,10 @@ function stepLabel(step: string | null): string {
   if (step === 'finalize') return 'Finalisation';
   return 'Analyse en cours';
 }
+
+type PastJob = { id: string; created_at: string; status: string; documents: unknown };
+const pastStatusLabel = (status: string) => status === 'completed' ? 'Terminée' : status === 'failed' ? 'Échouée' : 'En cours';
+const pastFileNames = (documents: unknown): string[] => Array.isArray(documents) ? documents.map(d => d?.fileName).filter((n): n is string => typeof n === 'string' && n.length > 0) : [];
 
 const copy = (text: string) => { navigator.clipboard.writeText(text).catch(e => console.error('[AnalyseProjetPro] copie', e)); };
 
@@ -90,6 +95,51 @@ export default function ProjectAnalysisProPage() {
     return () => clearInterval(timer);
   }, [job?.id, job?.status]);
 
+  const pastEnabled = admin === true && !!user;
+  const { data: past, isLoading: pastLoading, refetch: refetchPast } = useQuery({
+    queryKey: ['analyser-projet-pro-jobs', user?.id],
+    enabled: pastEnabled,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    queryFn: async () => {
+      // Le filtre payload->>'kind' appliqué à toute la liste dépasse le délai de la base (payload volumineux) :
+      // colonnes légères d'abord, puis lecture du seul « kind » par paquets de 10, jusqu'à 20 analyses trouvées.
+      const { data, error } = await supabase.from('btp_analysis_jobs').select('id, created_at, status, documents')
+        .eq('user_id', user!.id)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(200);
+      if (error) throw error;
+      const rows = (data ?? []) as PastJob[];
+      const found: PastJob[] = [];
+      for (let i = 0; i < rows.length && found.length < 20; i += 10) {
+        const chunk = rows.slice(i, i + 10);
+        const { data: kinds, error: kindError } = await (supabase.from('btp_analysis_jobs') as any).select('id, kind:payload->>kind')
+          .eq('user_id', user!.id).in('id', chunk.map(r => r.id));
+        if (kindError) throw kindError;
+        const releve = new Set(((kinds ?? []) as any[]).filter(k => k.kind === 'project_docs_releve').map(k => k.id));
+        found.push(...chunk.filter(r => releve.has(r.id)));
+      }
+      return found.slice(0, 20);
+    },
+  });
+
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const isRunning = job?.status === 'queued' || job?.status === 'running';
+    if (wasRunning.current && !isRunning && job && pastEnabled) refetchPast();
+    wasRunning.current = isRunning;
+  }, [job?.status]);
+
+  const openPast = async (id: string) => {
+    if (!user) return;
+    const { data, error } = await supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', id).eq('user_id', user.id).maybeSingle();
+    if (error) { console.error('[AnalyseProjetPro] ouvrir', error.message); return; }
+    if (!data) return;
+    localStorage.setItem(STORAGE_KEY, id);
+    setNotice(null);
+    setJob(data as Job);
+    window.scrollTo(0, 0);
+  };
+
   if (isLoading || admin === null) return <div className="p-6 text-base text-black">Chargement…</div>;
   if (!admin) return (
     <div className="p-6 space-y-4 text-black" lang="fr" dir="ltr">
@@ -141,7 +191,7 @@ export default function ProjectAnalysisProPage() {
     } finally { setStarting(false); }
   };
 
-  const reset = () => { localStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_PRO).catch(err => console.error(err)); setNotice(null); };
+  const reset = () => { localStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_PRO).catch(err => console.error(err)); setNotice(null); refetchPast(); };
 
   const sr = job?.step_results || {};
   const ql = sr['quote_lines'];
@@ -203,6 +253,20 @@ export default function ProjectAnalysisProPage() {
       )}
 
       {job && !running && <button className={btn} onClick={reset}>Nouvelle analyse</button>}
+
+      <section className="space-y-3">
+        <h2 className="text-xl font-semibold">Mes analyses passées</h2>
+        {pastLoading && <p>Chargement…</p>}
+        {past && past.length === 0 && <p>Aucune analyse pour le moment</p>}
+        {past && past.map(p => (
+          <div key={p.id} className="rounded-lg border border-neutral-300 p-3 space-y-2">
+            <p className="font-medium">{new Date(p.created_at).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}</p>
+            {pastFileNames(p.documents).map((n, i) => <p key={i} className="break-all">{n}</p>)}
+            <p className="font-semibold">{pastStatusLabel(p.status)}</p>
+            <button className={btn} onClick={() => openPast(p.id)}>Ouvrir</button>
+          </div>
+        ))}
+      </section>
     </div>
   );
 }

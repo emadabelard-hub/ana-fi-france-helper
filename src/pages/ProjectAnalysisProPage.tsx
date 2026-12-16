@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { toServerDoc } from '@/pages/ProjectAnalysisPage';
 import { buildClientMessage, getPointsWithoutClientQuestion } from '@/lib/btpClientMessage';
+import { collectTranslationItems, translationHash, distinctLots, lotId, lineDesignationId, lineNoteId, pointTextId, pointQuestionId, type StoredTranslationItem } from '../../supabase/functions/_shared/btpAnalysisTranslation';
 import { loadProjectAnalysisSelection, saveProjectAnalysisSelection, clearProjectAnalysisSelection } from '@/lib/projectAnalysisSelectionStorage';
 
 // Page artisan « Analyser mon projet » (kind = project_docs_releve), réservée à l'administrateur dans cette version.
@@ -43,6 +44,17 @@ type PastJob = { id: string; created_at: string; status: string; documents: unkn
 const pastStatusKey = (status: string) => status === 'completed' ? 'analysePro.status.completed' : status === 'failed' ? 'analysePro.status.failed' : 'analysePro.status.running';
 // Contenu produit par l'analyse et noms de fichiers : toujours en français, de gauche à droite.
 const LTR = { dir: 'ltr', lang: 'fr' } as const;
+
+// Traduction arabe pour lecture seule : jamais copiée, jamais mise dans le message au client.
+type ArabicItems = Record<string, StoredTranslationItem> | null;
+function ArabicReading({ item }: { item?: StoredTranslationItem }) {
+  if (!item) return null;
+  return (
+    <p dir="rtl" lang="ar" className="text-sm text-right text-black">
+      {item.ok && item.ar ? <><span className="font-semibold">ترجمة للقراءة فقط: </span>{item.ar}</> : 'تعذّرت مطابقة الأرقام — اقرأ النص الفرنسي'}
+    </p>
+  );
+}
 const pastFileNames = (documents: unknown): string[] => Array.isArray(documents) ? documents.map(d => d?.fileName).filter((n): n is string => typeof n === 'string' && n.length > 0) : [];
 
 const copy = (text: string) => { navigator.clipboard.writeText(text).catch(e => console.error('[AnalyseProjetPro] copie', e)); };
@@ -59,6 +71,23 @@ export default function ProjectAnalysisProPage() {
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
+  const [arabic, setArabic] = useState<ArabicItems>(null);
+  const [translating, setTranslating] = useState(false);
+  const translatingRef = useRef(false);
+  const [translateError, setTranslateError] = useState(false);
+
+  // Traduction déjà enregistrée : affichée seulement si son empreinte correspond aux textes français actuels.
+  useEffect(() => {
+    setArabic(null); setTranslateError(false);
+    const data = job?.step_results?.['quote_lines']?.data;
+    const stored = job?.step_results?.['translation_ar'];
+    if (job?.status !== 'completed' || !data || !stored?.hash || !stored.items) return;
+    let cancelled = false;
+    translationHash(collectTranslationItems(data))
+      .then(hash => { if (!cancelled && hash === stored.hash) setArabic(stored.items); })
+      .catch(err => console.error('[AnalyseProjetPro] empreinte', err));
+    return () => { cancelled = true; };
+  }, [job?.id, job?.status]);
 
   useEffect(() => {
     loadProjectAnalysisSelection(SELECTION_KEY_PRO)
@@ -195,6 +224,26 @@ export default function ProjectAnalysisProPage() {
     } finally { setStarting(false); }
   };
 
+  const translate = async () => {
+    if (translatingRef.current || !job) return;
+    translatingRef.current = true;
+    setTranslating(true); setTranslateError(false);
+    try {
+      const { data: s } = await supabase.auth.getSession();
+      const token = s.session?.access_token;
+      const resp = token ? await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/btp-translate-analysis`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jobId: job.id }),
+      }) : null;
+      const body = resp ? await resp.json().catch(() => null) : null;
+      if (!resp?.ok || !body?.translation?.items) { console.error('[AnalyseProjetPro] traduction', resp?.status, body); setTranslateError(true); return; }
+      setArabic(body.translation.items);
+    } catch (err) {
+      console.error('[AnalyseProjetPro] traduction', err); setTranslateError(true);
+    } finally { translatingRef.current = false; setTranslating(false); }
+  };
+
   const reset = () => { localStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_PRO).catch(err => console.error(err)); setNotice(null); refetchPast(); };
 
   const sr = job?.step_results || {};
@@ -238,8 +287,14 @@ export default function ProjectAnalysisProPage() {
 
       {job?.status === 'completed' && (
         <>
-          {qlData && <QuoteLinesBlock data={qlData} />}
-          {ql?.status === 'completed' && <ClientMessageBlock data={qlData} />}
+          {ql?.status === 'completed' && qlData && (
+            <div className="space-y-2" dir="rtl" lang="ar">
+              <button className={btn} disabled={translating} onClick={translate}>{translating ? 'جارٍ الترجمة…' : 'اقرأ بالعربية'}</button>
+              {translateError && <p>تعذّرت الترجمة. حاول مرة أخرى.</p>}
+            </div>
+          )}
+          {qlData && <QuoteLinesBlock data={qlData} arabic={arabic} />}
+          {ql?.status === 'completed' && <ClientMessageBlock data={qlData} arabic={arabic} />}
           {report && (
             <section className="space-y-2">
               <h2 className="text-xl font-semibold">{t('analysePro.report')}</h2>
@@ -280,9 +335,10 @@ const QL_STATUS_KEYS = ['ecrite', 'a_preciser', 'a_verifier', 'd_apres_dessin'];
 const QL_SUPPLY_KEYS = ['fourniture', 'pose', 'fourniture_et_pose', 'fourni_par_la_cliente'];
 const QL_LOTS = ['Dépose', 'Création et cloisons', 'Agrandissement', 'Menuiseries et portes', 'Enduits, peintures et finitions', 'Sols', 'Électricité', 'Plomberie', 'Autres prestations'];
 
-function QuoteLinesBlock({ data }: { data: any }) {
+function QuoteLinesBlock({ data, arabic }: { data: any; arabic: ArabicItems }) {
   const { t, isRTL } = useLanguage();
   const lines: any[] = Array.isArray(data.lines) ? data.lines : [];
+  const lotOrder = distinctLots(lines);
   const lots = [...QL_LOTS.filter(l => lines.some(x => x.lot === l)), ...[...new Set(lines.map(x => x.lot))].filter(l => !QL_LOTS.includes(l))];
   return (
     <section className="space-y-3">
@@ -290,15 +346,18 @@ function QuoteLinesBlock({ data }: { data: any }) {
       {lots.map(lot => (
         <div key={lot} className="space-y-2">
           <h3 {...LTR} className="text-lg font-semibold text-left">{lot}</h3>
+          {arabic && typeof lot === 'string' && <ArabicReading item={arabic[lotId(lotOrder.indexOf(lot.trim()))]} />}
           {lines.filter(l => l.lot === lot).map((l, i) => {
             const alert = l.status === 'a_verifier';
             return (
               <div key={i} className={`rounded-lg p-3 border space-y-1 ${alert ? 'border-orange-500 bg-orange-50' : 'border-neutral-300'}`}>
                 <p {...LTR} className="font-medium text-left">{l.designation_fr}</p>
+                {arabic && <ArabicReading item={arabic[lineDesignationId(lines.indexOf(l))]} />}
                 {l.quantity === null || l.quantity === undefined ? <p>{t('analysePro.qtyUnknown')}</p> : <p {...LTR} className="text-left">{`${String(l.quantity).replace('.', ',')}${l.unit ? ` ${l.unit}` : ''}`}</p>}
                 <p><span className={`inline-block rounded-full border px-2 py-0.5 text-sm font-semibold ${alert ? 'border-orange-600 text-orange-800' : 'border-neutral-400'}`}>{QL_STATUS_KEYS.includes(l.status) ? t(`analysePro.line.${l.status}`) : l.status}</span></p>
                 {l.supply && <p>{QL_SUPPLY_KEYS.includes(l.supply) ? t(`analysePro.supply.${l.supply}`) : l.supply}</p>}
                 {l.note && <p>{t('analysePro.note')} <span {...LTR} className={isRTL ? 'block text-left' : undefined}>{l.note}</span></p>}
+                {l.note && arabic && <ArabicReading item={arabic[lineNoteId(lines.indexOf(l))]} />}
               </div>
             );
           })}
@@ -308,12 +367,17 @@ function QuoteLinesBlock({ data }: { data: any }) {
   );
 }
 
-function ClientMessageBlock({ data }: { data: any }) {
+function ClientMessageBlock({ data, arabic }: { data: any; arabic: ArabicItems }) {
   const { t } = useLanguage();
   const message = buildClientMessage(data);
   const pointsWithoutQuestion = getPointsWithoutClientQuestion(data);
   const [text, setText] = useState(message ?? '');
   const [copied, setCopied] = useState(false);
+  const points: any[] = Array.isArray(data?.points_to_confirm) ? data.points_to_confirm : [];
+  // Questions dans l'ordre et avec la numérotation du message au client (doublons retirés de la même façon).
+  const questions = points
+    .map((p, i) => ({ fr: typeof p?.client_question === 'string' ? p.client_question.trim() : '', i }))
+    .filter((q, k, all) => q.fr && all.findIndex(o => o.fr === q.fr) === k);
   useEffect(() => { setText(message ?? ''); setCopied(false); }, [message]);
   return (
     <section className="space-y-3">
@@ -324,11 +388,21 @@ function ClientMessageBlock({ data }: { data: any }) {
           <button className={btn} onClick={() => { copy(text); setCopied(true); }}>{t('analysePro.copyMessage')}</button>
           {copied && <span>{t('analysePro.messageCopied')}</span>}
         </div>
+        {arabic && (
+          <ol className="space-y-2">
+            {questions.map((q, n) => (
+              <li key={q.i} className="space-y-1">
+                <p {...LTR} className="text-left">{n + 1}. {q.fr}</p>
+                <ArabicReading item={arabic[pointQuestionId(q.i)]} />
+              </li>
+            ))}
+          </ol>
+        )}
       </>)}
       {pointsWithoutQuestion.length > 0 && (
         <div className="space-y-1">
           <h3 className="text-lg font-semibold">{t('analysePro.toCheck')}</h3>
-          <ul {...LTR} className="list-disc pl-5 text-left">{pointsWithoutQuestion.map((p, i) => <li key={i}>{p.text}</li>)}</ul>
+          <ul {...LTR} className="list-disc pl-5 text-left">{pointsWithoutQuestion.map((p, i) => <li key={i}>{p.text}{arabic && <ArabicReading item={arabic[pointTextId(points.indexOf(p))]} />}</li>)}</ul>
         </div>
       )}
     </section>

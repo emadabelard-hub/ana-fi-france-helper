@@ -82,7 +82,7 @@ export default function ProjectAnalysisProPage() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return;
     supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', saved).eq('user_id', user.id).maybeSingle()
-      .then(({ data }) => { if (data) setJob(data as Job); });
+      .then(({ data }) => { if (data && (data.status === 'queued' || data.status === 'running')) setJob(data as Job); });
   }, [admin, user]);
 
   useEffect(() => {
@@ -203,6 +203,7 @@ export default function ProjectAnalysisProPage() {
   return (
     <div className="min-h-screen bg-white text-black p-4 pb-40 max-w-xl mx-auto space-y-6 text-base" lang="fr" dir="ltr">
       <h1 className="text-2xl font-bold">Analyser mon projet</h1>
+      {job && !running && <button className={btn} onClick={reset}>Nouvelle analyse</button>}
 
       {!job && (
         <section className="space-y-3">

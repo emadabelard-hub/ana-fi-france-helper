@@ -15,7 +15,7 @@ export type QuoteLine = {
 export type QuoteLinesData = {
   lines: QuoteLine[];
   ignored_facts: { facts: string[]; reason: string }[];
-  points_to_confirm: { text: string; facts: string[] }[];
+  points_to_confirm: { text: string; facts: string[]; client_question: string | null }[];
 };
 export type QuoteLinesDiagnostic =
   | { code: 'uncovered_facts'; facts: string[] }
@@ -68,6 +68,7 @@ export function parseQuoteLinesJson(raw: string): { ok: boolean; data?: QuoteLin
   if (!Array.isArray(obj.points_to_confirm)) errors.push('points_to_confirm doit être un tableau.');
   else obj.points_to_confirm.forEach((g: any, i: number) => {
     if (!g || !isStr(g.text) || !isStrArr(g.facts)) errors.push(`points_to_confirm[${i}] doit contenir text et facts (chaînes).`);
+    else g.client_question = isStr(g.client_question) && g.client_question.trim() ? g.client_question : null;
   });
   if (errors.length) return { ok: false, errors };
   return { ok: true, data: obj as QuoteLinesData, errors };

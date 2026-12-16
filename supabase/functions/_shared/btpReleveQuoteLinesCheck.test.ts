@@ -96,3 +96,16 @@ Deno.test('« 4,20 ml » + ligne 4.5 ml → quantity_not_in_facts conservé', ()
 Deno.test('« 17 ml » + ligne 17 ml → aucun diagnostic quantity_not_in_facts', () => {
   assertEquals(hasQtyDiag(mlData({ quantity: 17, unit: 'ml', source_facts: ['A-F3'] }), DECIMAL_FACTS), false);
 });
+Deno.test('client_question : chaîne non vide conservée, toute autre valeur → null', () => {
+  const d = { ...valid, points_to_confirm: [
+    { text: 'a', facts: ['A-F1'], client_question: 'Qui fournira les luminaires : vous ou l\'entreprise ?' },
+    { text: 'b', facts: ['A-F2'] },
+    { text: 'c', facts: ['A-F3'], client_question: '' },
+    { text: 'd', facts: ['A-F4'], client_question: 12 },
+    { text: 'e', facts: ['A-F5'], client_question: null },
+  ] };
+  const r = parseQuoteLinesJson(JSON.stringify(d));
+  assert(r.ok);
+  assertEquals(r.data!.points_to_confirm.map((p) => p.client_question),
+    ["Qui fournira les luminaires : vous ou l'entreprise ?", null, null, null, null]);
+});

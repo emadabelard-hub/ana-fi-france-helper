@@ -55,4 +55,10 @@ PRÉCISIONS V1.3 — LOTS ET CONSIGNES DU DOSSIER
 PRÉCISIONS V1.4 — FOURNITURE, POSE ET POINTS À CONFIRMER
 - Quand les faits d'une ligne indiquent seulement qui fournit, sans dire qui pose (ou l'inverse), ou n'indiquent ni l'un ni l'autre, écris-le dans la note de la ligne avec ces mots : « pose non précisée » ou « fourniture non précisée ».
 - Pour chaque ligne dont la note contient « pose non précisée » ou « fourniture non précisée », ajoute un point à confirmer qui nomme les ouvrages concernés et cite leurs faits. Ne remplace pas ce point par un point général du type « matériaux non précisés ».
-- Un point à confirmer ne contient que ce qui reste à confirmer. Il n'écrit jamais qu'une information est cohérente ou concordante, et il ne cite que des faits qui portent réellement sur ce qui est dit.`;
+- Un point à confirmer ne contient que ce qui reste à confirmer. Il n'écrit jamais qu'une information est cohérente ou concordante, et il ne cite que des faits qui portent réellement sur ce qui est dit.
+
+PRÉCISIONS V1.5 — QUESTIONS POUR LE CLIENT
+- Chaque élément de points_to_confirm contient un champ client_question : une question courte, polie, au vouvoiement, que l'artisan peut envoyer telle quelle au client, ou null.
+- Tu écris une question seulement quand le client est la personne qui peut répondre : un choix à faire (couleurs, modèles, appareils), qui fournit un matériau ou un appareil, un document ou un plan à transmettre, une adresse, une information sur le logement ou sur ses travaux.
+- Tu mets null quand la réponse ne vient pas du client : cote illisible ou incohérente dans un plan, mesure ou quantité à relever sur place, nature d'un ouvrage à déterminer par un sondage ou par un professionnel, élément d'un document difficile à lire.
+- La question ne contient ni numéro de fait, ni jargon, ni chiffre calculé, ni prix, et ne reprend que ce qui est écrit dans les faits du point. Une question = un sujet : si un point contient plusieurs sujets pour le client, sépare-le en plusieurs points, chacun avec ses faits. Exemple de forme : « Qui fournira les luminaires : vous ou l'entreprise ? »`;

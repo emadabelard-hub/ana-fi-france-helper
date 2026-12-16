@@ -95,3 +95,46 @@ export function checkTranslationNumbers(fr: string, ar: string): TranslationChec
   if (!sameList(unitsOf(f), unitsOf(a))) return { ok: false, reason: 'unités différentes' };
   return { ok: true };
 }
+
+// ── Rapport d'analyse : découpage en lignes numérotées, morceaux, contrôle des références de faits ──
+
+// Version du format enregistré pour le rapport traduit (clé translation_ar.report).
+export const REPORT_TRANSLATION_VERSION = 1;
+export const REPORT_CHUNK_TARGET = 3500;
+export const REPORT_CHUNK_MAX = 4000;
+
+export const reportLineId = (n: number) => `R${n}`;
+
+// Lignes non vides du rapport français, numérotées à partir de 1.
+export function collectReportItems(report: unknown): TranslationItem[] {
+  if (typeof report !== 'string') return [];
+  return report.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map((fr, i) => ({ id: reportLineId(i + 1), fr }));
+}
+
+// Une ligne sans lettre ni chiffre (séparateur de tableau, trait) n'est pas envoyée à la traduction.
+export const isReportTextLine = (fr: string) => /[\p{L}\d]/u.test(fr);
+
+// Morceaux d'environ 3 000 à 4 000 caractères, sans jamais couper une ligne.
+export function chunkReportItems(items: TranslationItem[]): TranslationItem[][] {
+  const total = items.reduce((n, i) => n + i.fr.length, 0);
+  const target = total / Math.max(1, Math.ceil(total / REPORT_CHUNK_TARGET));
+  const chunks: TranslationItem[][] = [];
+  let current: TranslationItem[] = [];
+  let size = 0;
+  for (const item of items) {
+    if (current.length && (size >= target || size + item.fr.length > REPORT_CHUNK_MAX)) { chunks.push(current); current = []; size = 0; }
+    current.push(item);
+    size += item.fr.length;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+// Références de faits (A-F51, B-F9…) : mêmes références, le même nombre de fois.
+const factReferencesOf = (s: string): string[] => (s.match(/(?<![\p{L}\d])[A-Z]{1,3}-F\d+(?!\d)/gu) ?? []).sort();
+
+// Ligne de rapport : références de faits identiques, puis mêmes règles que les lignes du devis.
+export function checkReportLineTranslation(fr: string, ar: string): TranslationCheck {
+  if (!sameList(factReferencesOf(fr), factReferencesOf(ar))) return { ok: false, reason: 'références différentes' };
+  return checkTranslationNumbers(fr, ar);
+}

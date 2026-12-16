@@ -7,7 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { toServerDoc } from '@/pages/ProjectAnalysisPage';
 import { buildClientMessage, getPointsWithoutClientQuestion } from '@/lib/btpClientMessage';
-import { collectTranslationItems, translationHash, TRANSLATION_VERSION, distinctLots, lotId, lineDesignationId, lineNoteId, pointTextId, pointQuestionId, type StoredTranslationItem } from '../../supabase/functions/_shared/btpAnalysisTranslation';
+import { collectTranslationItems, collectReportItems, translationHash, TRANSLATION_VERSION, REPORT_TRANSLATION_VERSION, distinctLots, lotId, lineDesignationId, lineNoteId, pointTextId, pointQuestionId, type StoredTranslationItem } from '../../supabase/functions/_shared/btpAnalysisTranslation';
 import { loadProjectAnalysisSelection, saveProjectAnalysisSelection, clearProjectAnalysisSelection } from '@/lib/projectAnalysisSelectionStorage';
 
 // Page artisan « Analyser mon projet » (kind = project_docs_releve), réservée à l'administrateur dans cette version.
@@ -47,7 +47,7 @@ const LTR = { dir: 'ltr', lang: 'fr' } as const;
 
 // Traduction arabe pour lecture seule : jamais copiée, jamais mise dans le message au client.
 type ArabicItems = Record<string, StoredTranslationItem> | null;
-const arabicWarning = (item: StoredTranslationItem) => item.ok ? null : item.reason === 'unités différentes' ? '⚠ راجع الوحدات في النص الفرنسي' : '⚠ راجع الأرقام في النص الفرنسي';
+const arabicWarning = (item: StoredTranslationItem) => item.ok ? null : item.reason === 'unités différentes' ? '⚠ راجع الوحدات في النص الفرنسي' : item.reason === 'références différentes' ? '⚠ راجع المراجع في النص الفرنسي' : '⚠ راجع الأرقام في النص الفرنسي';
 function ArabicReading({ item }: { item?: StoredTranslationItem }) {
   if (!item?.ar) return null;
   return (
@@ -73,6 +73,7 @@ export default function ProjectAnalysisProPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
   const [arabic, setArabic] = useState<ArabicItems>(null);
+  const [arabicReport, setArabicReport] = useState<StoredTranslationItem[] | null>(null);
   const [translating, setTranslating] = useState(false);
   const translatingRef = useRef(false);
   const [translateError, setTranslateError] = useState(false);
@@ -87,6 +88,19 @@ export default function ProjectAnalysisProPage() {
     translationHash(collectTranslationItems(data))
       .then(hash => { if (!cancelled && hash === stored.hash) setArabic(stored.items); })
       .catch(err => console.error('[AnalyseProjetPro] empreinte', err));
+    return () => { cancelled = true; };
+  }, [job?.id, job?.status]);
+
+  // Rapport traduit déjà enregistré : affiché seulement si son empreinte correspond au rapport français actuel.
+  useEffect(() => {
+    setArabicReport(null);
+    const text = job?.step_results?.['global_analysis']?.data?.reportText;
+    const stored = job?.step_results?.['translation_ar']?.report;
+    if (job?.status !== 'completed' || !text || stored?.version !== REPORT_TRANSLATION_VERSION || !stored?.hash || !Array.isArray(stored.lines)) return;
+    let cancelled = false;
+    translationHash(collectReportItems(text))
+      .then(hash => { if (!cancelled && hash === stored.hash) setArabicReport(stored.lines); })
+      .catch(err => console.error('[AnalyseProjetPro] empreinte du rapport', err));
     return () => { cancelled = true; };
   }, [job?.id, job?.status]);
 
@@ -238,8 +252,10 @@ export default function ProjectAnalysisProPage() {
         body: JSON.stringify({ jobId: job.id }),
       }) : null;
       const body = resp ? await resp.json().catch(() => null) : null;
-      if (!resp?.ok || !body?.translation?.items) { console.error('[AnalyseProjetPro] traduction', resp?.status, body); setTranslateError(true); return; }
-      setArabic(body.translation.items);
+      if (!resp?.ok || !body?.translation) { console.error('[AnalyseProjetPro] traduction', resp?.status, body); setTranslateError(true); return; }
+      if (body.items_ok && body.translation.items) setArabic(body.translation.items);
+      if (body.report_ok && Array.isArray(body.translation.report?.lines)) setArabicReport(body.translation.report.lines);
+      if (!body.items_ok || !body.report_ok) { console.error('[AnalyseProjetPro] traduction partielle', body.items_error, body.report_error); setTranslateError(true); }
     } catch (err) {
       console.error('[AnalyseProjetPro] traduction', err); setTranslateError(true);
     } finally { translatingRef.current = false; setTranslating(false); }
@@ -301,6 +317,17 @@ export default function ProjectAnalysisProPage() {
               <h2 className="text-xl font-semibold">{t('analysePro.report')}</h2>
               <button className={btn} onClick={() => copy(report)}>{t('analysePro.copy')}</button>
               <div {...LTR} className="prose max-w-none text-black overflow-x-auto text-left"><ReactMarkdown remarkPlugins={[remarkGfm]}>{report}</ReactMarkdown></div>
+              {arabicReport && (
+                <div dir="rtl" lang="ar" className="space-y-2 text-right text-black">
+                  <p className="font-semibold">تقرير التحليل بالعربية — ترجمة للقراءة فقط</p>
+                  {arabicReport.map((line, i) => line.ar && (
+                    <div key={i} className="prose max-w-none text-black">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{line.ar}</ReactMarkdown>
+                      {!line.ok && <p className="font-semibold">{arabicWarning(line)}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
         </>

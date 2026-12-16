@@ -1,6 +1,6 @@
 // Deno tests — contrôle des nombres et unités d'une traduction arabe (aucun appel IA).
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { checkTranslationNumbers } from "./btpAnalysisTranslation.ts";
+import { checkTranslationNumbers, checkReportLineTranslation, collectReportItems, chunkReportItems } from "./btpAnalysisTranslation.ts";
 
 Deno.test("nombre identique : traduction conforme", () => {
   assertEquals(checkTranslationNumbers("Dépose de carrelage : 12 m²", "إزالة السيراميك: 12 m²"), { ok: true });
@@ -44,4 +44,34 @@ Deno.test("« 90*50 cm » → « 90*50 سم » : accepté", () => {
 
 Deno.test("nombre modifié : toujours refusé, même avec l'unité en arabe", () => {
   assertEquals(checkTranslationNumbers("Isolation 5 cm + placo", "عزل 6 سم + بلاكو"), { ok: false, reason: "nombres différents" });
+});
+
+Deno.test("rapport : référence de fait identique acceptée", () => {
+  assertEquals(checkReportLineTranslation("Dépose de la façade jardin (A-F51, B-F7).", "فك واجهة الجنينة (A-F51, B-F7)."), { ok: true });
+});
+
+Deno.test("rapport : référence modifiée (A-F51 → A-F15) refusée", () => {
+  assertEquals(checkReportLineTranslation("Dépose de la façade jardin (A-F51).", "فك واجهة الجنينة (A-F15)."), { ok: false, reason: "références différentes" });
+});
+
+Deno.test("rapport : référence manquante refusée", () => {
+  assertEquals(checkReportLineTranslation("Dépose de la façade jardin (A-F51, B-F7).", "فك واجهة الجنينة (A-F51)."), { ok: false, reason: "références différentes" });
+});
+
+Deno.test("rapport : ligne avec nombres et unités acceptée", () => {
+  assertEquals(checkReportLineTranslation("- Plinthe à peindre en MDF, hauteur 12 cm, 100 ml (B-F40).", "- وزرة MDF للدهان، ارتفاع 12 سم، 100 متر طولي (B-F40)."), { ok: true });
+});
+
+Deno.test("rapport : nombre modifié refusé", () => {
+  assertEquals(checkReportLineTranslation("- Cloisons, 17 ml (A-F54, B-F10).", "- قواطيع، 71 ml (A-F54, B-F10)."), { ok: false, reason: "nombres différents" });
+});
+
+Deno.test("rapport : lignes non vides numérotées et morceaux sans ligne coupée", () => {
+  const line = "x".repeat(900);
+  const items = collectReportItems(["Titre", "", ...Array(9).fill(line)].join("\n"));
+  assertEquals(items.length, 10);
+  assertEquals(items[0], { id: "R1", fr: "Titre" });
+  const chunks = chunkReportItems(items);
+  assertEquals(chunks.flat(), items);
+  assertEquals(chunks.every(c => c.reduce((n, i) => n + i.fr.length, 0) <= 4000), true);
 });

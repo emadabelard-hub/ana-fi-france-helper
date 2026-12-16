@@ -391,7 +391,9 @@ function ClientMessageBlock({ data, arabic }: { data: any; arabic: ArabicItems }
         </div>
         {arabic && (
           <div dir="rtl" lang="ar" className="space-y-2 text-right text-black">
-            <p className="font-semibold">ترجمة للقراءة فقط</p>
+            <p className="font-semibold">رسالة للعميل بالعربية — ترجمة للقراءة فقط (الرسالة تُرسل بالفرنسية)</p>
+            <p>مرحباً،</p>
+            <p>لإنهاء عرض السعر الخاص بكم، هل يمكنكم الإجابة عن الأسئلة التالية:</p>
             <ol className="space-y-2">
               {questions.map((q, n) => {
                 const item = arabic[pointQuestionId(q.i)];
@@ -403,6 +405,8 @@ function ClientMessageBlock({ data, arabic }: { data: any; arabic: ArabicItems }
                 );
               })}
             </ol>
+            <p>شكراً مقدماً على ردكم.</p>
+            <p>مع أطيب التحيات</p>
           </div>
         )}
       </>)}

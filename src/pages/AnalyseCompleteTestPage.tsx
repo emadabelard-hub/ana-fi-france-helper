@@ -43,6 +43,9 @@ export default function AnalyseCompleteTestPage() {
   const [rerunning, setRerunning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
+  const [jobIdInput, setJobIdInput] = useState('');
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
 
   useEffect(() => {
     loadProjectAnalysisSelection(SELECTION_KEY_TEST)
@@ -66,12 +69,18 @@ export default function AnalyseCompleteTestPage() {
   }, [user, isLoading]);
 
   useEffect(() => {
-    if (!admin) return;
-    const saved = sessionStorage.getItem(STORAGE_KEY);
+    if (!admin || !user) return;
+    const saved = sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY);
     if (!saved) return;
-    supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', saved).maybeSingle()
-      .then(({ data }) => { if (data) setJob(data as Job); });
-  }, [admin]);
+    supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', saved).eq('user_id', user.id).maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setJob(data as Job);
+          sessionStorage.setItem(STORAGE_KEY, data.id);
+          localStorage.setItem(STORAGE_KEY, data.id);
+        }
+      });
+  }, [admin, user]);
 
   useEffect(() => {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
@@ -130,12 +139,30 @@ export default function AnalyseCompleteTestPage() {
       const body = await resp.json().catch(() => null);
       if (!resp.ok || !body?.jobId) { console.error('[AnalyseComplete] create', resp.status, body); setNotice(body?.error || 'Création du job impossible.'); return; }
       sessionStorage.setItem(STORAGE_KEY, body.jobId);
+      localStorage.setItem(STORAGE_KEY, body.jobId);
       clearProjectAnalysisSelection(SELECTION_KEY_TEST).catch(err => console.error(err));
       setJob({ id: body.jobId, status: body.status ?? 'queued', current_step: 'doc:0', progress: 0, step_results: {} });
     } finally { setStarting(false); }
   };
 
-  const reset = () => { sessionStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_TEST).catch(err => console.error(err)); setResuming(false); setNotice(null); };
+  const reopenJob = async () => {
+    if (!user || reopening) return;
+    const id = jobIdInput.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      setReopenError('Identifiant de job invalide.');
+      return;
+    }
+    setReopening(true); setReopenError(null);
+    try {
+      const { data, error } = await supabase.from('btp_analysis_jobs').select(JOB_FIELDS).eq('id', id).eq('user_id', user.id).maybeSingle();
+      if (error || !data) { setReopenError('Job introuvable ou inaccessible.'); return; }
+      sessionStorage.setItem(STORAGE_KEY, data.id);
+      localStorage.setItem(STORAGE_KEY, data.id);
+      setJob(data as Job);
+    } finally { setReopening(false); }
+  };
+
+  const reset = () => { sessionStorage.removeItem(STORAGE_KEY); localStorage.removeItem(STORAGE_KEY); setJob(null); setFiles([]); clearProjectAnalysisSelection(SELECTION_KEY_TEST).catch(err => console.error(err)); setResuming(false); setNotice(null); };
 
   const resume = async () => {
     if (!job || resuming) return;
@@ -173,6 +200,21 @@ export default function AnalyseCompleteTestPage() {
   return (
     <div className="min-h-screen bg-white text-black p-4 pb-40 max-w-4xl mx-auto space-y-6 text-base" lang="fr" dir="ltr">
       <h1 className="text-2xl font-bold">Analyse complète (test)</h1>
+
+      <section className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={jobIdInput}
+            onChange={e => { setJobIdInput(e.target.value); if (reopenError) setReopenError(null); }}
+            placeholder="Identifiant du job"
+            aria-label="Identifiant du job"
+            className="w-full sm:w-80 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-base text-black"
+          />
+          <button className={btn} disabled={reopening} onClick={reopenJob}>{reopening ? 'Chargement…' : 'Rouvrir ce job'}</button>
+        </div>
+        {reopenError && <p className="text-sm text-neutral-700">{reopenError}</p>}
+      </section>
 
       {!job && (
         <section className="space-y-3">

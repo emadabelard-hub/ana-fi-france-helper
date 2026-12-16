@@ -3,7 +3,10 @@
 
 export type TranslationItem = { id: string; fr: string };
 export type TranslationCheck = { ok: boolean; reason?: string };
-export type StoredTranslationItem = { ar: string | null; ok: boolean; reason?: string };
+export type StoredTranslationItem = { ar: string | null; ok: boolean; a_verifier?: boolean; reason?: string };
+
+// Version du format enregistré : une traduction sans ce numéro est périmée et recalculée au prochain clic.
+export const TRANSLATION_VERSION = 2;
 
 const clean = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
@@ -57,6 +60,16 @@ export function parseTranslationJson(text: string): Map<string, string> | null {
 
 const normalizeUnits = (s: string) => s.replace(/(?<![\p{L}])m2(?![\p{L}\d])/giu, 'm²').replace(/(?<![\p{L}])m3(?![\p{L}\d])/giu, 'm³');
 
+// Équivalents arabes acceptés pour chaque unité (table fermée) : ramenés à l'unité latine avant comparaison.
+const AR_WORD = (w: string) => new RegExp(`(?<![\\p{L}\\p{M}])${w}(?![\\p{L}\\p{M}])`, 'gu');
+const ARABIC_UNITS: Array<[RegExp, string]> = [
+  [AR_WORD('متر\\s+مربع'), 'm²'], [AR_WORD('متر\\s+مكعب'), 'm³'], [AR_WORD('متر\\s+طولي'), 'ml'],
+  [AR_WORD('م\\.ط'), 'ml'], [/(?<![\p{L}\p{M}])م²/gu, 'm²'], [/(?<![\p{L}\p{M}])م³/gu, 'm³'],
+  [AR_WORD('سم'), 'cm'], [AR_WORD('مم'), 'mm'], [AR_WORD('كجم'), 'kg'], [AR_WORD('كيلو'), 'kg'], [/٪/g, '%'],
+  [AR_WORD('متر'), 'm'], [/(?<=\d\s*)م(?![\p{L}\p{M}²³.])/gu, 'm'],
+];
+const arabicUnitsToLatin = (s: string) => ARABIC_UNITS.reduce((out, [re, unit]) => out.replace(re, unit), s);
+
 // Nombres comparés par valeur : « 2,50 », « 2.5 » et « 2,5 » sont identiques.
 function numbersOf(s: string): number[] {
   return (s.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n => Number(n.replace(',', '.'))).sort((a, b) => a - b);
@@ -72,11 +85,12 @@ function unitsOf(s: string): string[] {
 
 const sameList = (a: Array<string | number>, b: Array<string | number>) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-// Vérifie que la traduction garde les mêmes nombres (chiffres latins) et les mêmes unités que le français.
+// Vérifie que la traduction garde les mêmes nombres (chiffres latins) et les mêmes unités que le français
+// (unité latine identique ou équivalent arabe de la table ci-dessus).
 export function checkTranslationNumbers(fr: string, ar: string): TranslationCheck {
   if (/[\u0660-\u0669\u06F0-\u06F9]/.test(ar)) return { ok: false, reason: 'chiffres arabes-indiens' };
   const f = normalizeUnits(fr);
-  const a = normalizeUnits(ar);
+  const a = normalizeUnits(arabicUnitsToLatin(ar));
   if (!sameList(numbersOf(f), numbersOf(a))) return { ok: false, reason: 'nombres différents' };
   if (!sameList(unitsOf(f), unitsOf(a))) return { ok: false, reason: 'unités différentes' };
   return { ok: true };

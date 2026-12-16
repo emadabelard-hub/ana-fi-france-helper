@@ -5,7 +5,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { anthropicCompatFetch } from '../_shared/anthropic-compat.ts';
 import {
-  collectTranslationItems, translationHash, parseTranslationJson, checkTranslationNumbers,
+  collectTranslationItems, translationHash, parseTranslationJson, checkTranslationNumbers, TRANSLATION_VERSION,
   type StoredTranslationItem,
 } from '../_shared/btpAnalysisTranslation.ts';
 
@@ -62,7 +62,8 @@ Arabe simple et naturel, compréhensible par un artisan égyptien.
 ${BTP_GLOSSARY}
 RÈGLES STRICTES
 - Garde tous les chiffres en chiffres LATINS (0-9). N'utilise jamais de chiffres arabes-indiens.
-- Ne traduis et ne modifie AUCUN nombre ni AUCUNE unité : recopie-les à l'identique (m², ml, cm, mm, m, u, %, kg…). N'écris jamais une unité en arabe.
+- Ne traduis et ne modifie AUCUN nombre : recopie-les à l'identique.
+- Unités : recopie l'unité telle quelle (m², ml, cm, mm, m, u, %, kg…) OU écris-la avec son équivalent arabe de cette table, et aucune autre forme : cm = سم ; mm = مم ; m² = م² ou متر مربع ; m³ = م³ ou متر مكعب ; ml = م.ط ou متر طولي ; m = م ou متر ; kg = كجم ou كيلو ; % = % ou ٪. Ne remplace jamais une unité par une autre.
 - N'ajoute rien, ne retire rien, n'interprète rien. Une traduction par texte, même sens, même niveau de détail.
 - Conserve le sens exact de « fourniture » (توريد) et de « pose » (تركيب) ; ne les confonds pas et ne les fusionne pas.
 - Les références techniques et noms propres (BA13, DTU, marques, repères de plan) restent tels quels.
@@ -109,7 +110,7 @@ Deno.serve(async (req: Request) => {
     const items = collectTranslationItems(ql.data);
     const hash = await translationHash(items);
     const existing = (job as any).tr;
-    if (existing?.hash === hash) return json({ translation: existing, cached: true });
+    if (existing?.version === TRANSLATION_VERSION && existing?.hash === hash) return json({ translation: existing, cached: true });
 
     const results: Record<string, StoredTranslationItem> = {};
     if (items.length) {
@@ -139,11 +140,12 @@ Deno.serve(async (req: Request) => {
         const ar = translated.get(item.id);
         if (!ar) { results[item.id] = { ar: null, ok: false, reason: 'traduction absente' }; continue; }
         const check = checkTranslationNumbers(item.fr, ar);
-        results[item.id] = check.ok ? { ar, ok: true } : { ar: null, ok: false, reason: check.reason };
+        // Contrôle en échec : la traduction est conservée, marquée « à vérifier » avec la raison.
+        results[item.id] = check.ok ? { ar, ok: true } : { ar, ok: false, a_verifier: true, reason: check.reason };
       }
     }
 
-    const translation = { hash, translated_at: new Date().toISOString(), items: results };
+    const translation = { version: TRANSLATION_VERSION, hash, translated_at: new Date().toISOString(), items: results };
 
     // Fusion de la seule clé translation_ar : relecture juste avant l'écriture, et écriture refusée
     // si l'analyse a changé entre-temps (updated_at), pour ne jamais écraser une étape modifiée.

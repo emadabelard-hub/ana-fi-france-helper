@@ -7,7 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { toServerDoc } from '@/pages/ProjectAnalysisPage';
 import { buildClientMessage, getPointsWithoutClientQuestion } from '@/lib/btpClientMessage';
-import { collectTranslationItems, translationHash, distinctLots, lotId, lineDesignationId, lineNoteId, pointTextId, pointQuestionId, type StoredTranslationItem } from '../../supabase/functions/_shared/btpAnalysisTranslation';
+import { collectTranslationItems, translationHash, TRANSLATION_VERSION, distinctLots, lotId, lineDesignationId, lineNoteId, pointTextId, pointQuestionId, type StoredTranslationItem } from '../../supabase/functions/_shared/btpAnalysisTranslation';
 import { loadProjectAnalysisSelection, saveProjectAnalysisSelection, clearProjectAnalysisSelection } from '@/lib/projectAnalysisSelectionStorage';
 
 // Page artisan « Analyser mon projet » (kind = project_docs_releve), réservée à l'administrateur dans cette version.
@@ -47,11 +47,12 @@ const LTR = { dir: 'ltr', lang: 'fr' } as const;
 
 // Traduction arabe pour lecture seule : jamais copiée, jamais mise dans le message au client.
 type ArabicItems = Record<string, StoredTranslationItem> | null;
+const arabicWarning = (item: StoredTranslationItem) => item.ok ? null : item.reason === 'unités différentes' ? '⚠ راجع الوحدات في النص الفرنسي' : '⚠ راجع الأرقام في النص الفرنسي';
 function ArabicReading({ item }: { item?: StoredTranslationItem }) {
-  if (!item) return null;
+  if (!item?.ar) return null;
   return (
     <p dir="rtl" lang="ar" className="text-sm text-right text-black">
-      {item.ok && item.ar ? <><span className="font-semibold">ترجمة للقراءة فقط: </span>{item.ar}</> : 'تعذّرت مطابقة الأرقام — اقرأ النص الفرنسي'}
+      <span className="font-semibold">ترجمة للقراءة فقط: </span>{item.ar}{!item.ok && <span className="block font-semibold">{arabicWarning(item)}</span>}
     </p>
   );
 }
@@ -81,7 +82,7 @@ export default function ProjectAnalysisProPage() {
     setArabic(null); setTranslateError(false);
     const data = job?.step_results?.['quote_lines']?.data;
     const stored = job?.step_results?.['translation_ar'];
-    if (job?.status !== 'completed' || !data || !stored?.hash || !stored.items) return;
+    if (job?.status !== 'completed' || !data || stored?.version !== TRANSLATION_VERSION || !stored?.hash || !stored.items) return;
     let cancelled = false;
     translationHash(collectTranslationItems(data))
       .then(hash => { if (!cancelled && hash === stored.hash) setArabic(stored.items); })
@@ -389,14 +390,20 @@ function ClientMessageBlock({ data, arabic }: { data: any; arabic: ArabicItems }
           {copied && <span>{t('analysePro.messageCopied')}</span>}
         </div>
         {arabic && (
-          <ol className="space-y-2">
-            {questions.map((q, n) => (
-              <li key={q.i} className="space-y-1">
-                <p {...LTR} className="text-left">{n + 1}. {q.fr}</p>
-                <ArabicReading item={arabic[pointQuestionId(q.i)]} />
-              </li>
-            ))}
-          </ol>
+          <div dir="rtl" lang="ar" className="space-y-2 text-right text-black">
+            <p className="font-semibold">ترجمة للقراءة فقط</p>
+            <ol className="space-y-2">
+              {questions.map((q, n) => {
+                const item = arabic[pointQuestionId(q.i)];
+                return (
+                  <li key={q.i}>
+                    <span dir="ltr">{n + 1}.</span> {item?.ar ?? '—'}
+                    {item?.ar && !item.ok && <span className="block font-semibold">{arabicWarning(item)}</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         )}
       </>)}
       {pointsWithoutQuestion.length > 0 && (

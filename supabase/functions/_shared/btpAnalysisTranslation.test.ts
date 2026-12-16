@@ -20,9 +20,28 @@ Deno.test("virgule et point comparés par valeur", () => {
 
 Deno.test("unité modifiée : non conforme", () => {
   assertEquals(checkTranslationNumbers("Plinthes : 17 ml", "وزر: 17 m"), { ok: false, reason: "unités différentes" });
-  assertEquals(checkTranslationNumbers("Plinthes : 17 ml", "وزر: 17 متر طولي"), { ok: false, reason: "unités différentes" });
 });
 
 Deno.test("chiffres arabes-indiens refusés", () => {
   assertEquals(checkTranslationNumbers("Peinture : 30 m²", "دهان: ٣٠ m²"), { ok: false, reason: "chiffres arabes-indiens" });
+});
+
+Deno.test("« 5 cm » → « 5 سم » : accepté", () => {
+  assertEquals(checkTranslationNumbers("Isolation 5 cm + placo", "عزل 5 سم + بلاكو"), { ok: true });
+});
+
+Deno.test("« 5 cm » → « 5 مم » : refusé", () => {
+  assertEquals(checkTranslationNumbers("Isolation 5 cm + placo", "عزل 5 مم + بلاكو"), { ok: false, reason: "unités différentes" });
+});
+
+Deno.test("« 12 ml » → « 12 متر طولي » : accepté", () => {
+  assertEquals(checkTranslationNumbers("Plinthes : 12 ml", "وزر: 12 متر طولي"), { ok: true });
+});
+
+Deno.test("« 90*50 cm » → « 90*50 سم » : accepté", () => {
+  assertEquals(checkTranslationNumbers("Pose de meuble vasque complet 90*50 cm + miroir", "تركيب وحدة حوض كاملة 90*50 سم + مراية"), { ok: true });
+});
+
+Deno.test("nombre modifié : toujours refusé, même avec l'unité en arabe", () => {
+  assertEquals(checkTranslationNumbers("Isolation 5 cm + placo", "عزل 6 سم + بلاكو"), { ok: false, reason: "nombres différents" });
 });

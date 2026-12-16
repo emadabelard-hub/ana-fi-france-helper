@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildClientMessage } from './btpClientMessage';
+import { buildClientMessage, getPointsWithoutClientQuestion } from './btpClientMessage';
 
 const numbered = (message: string) => message.split('\n').filter(l => /^\d+\. /.test(l));
 
@@ -62,5 +62,39 @@ describe('buildClientMessage', () => {
     expect(buildClientMessage({ points_to_confirm: [] })).toBeNull();
     expect(buildClientMessage({})).toBeNull();
     expect(buildClientMessage(null)).toBeNull();
+  });
+});
+
+describe('getPointsWithoutClientQuestion', () => {
+  it('retourne les points mixtes dont la question est null, vide, absente ou non-chaîne', () => {
+    const points = [
+      { text: 'Question valide', client_question: 'Quelle teinte souhaitez-vous ?' },
+      { text: 'Question null', client_question: null },
+      { text: 'Question vide', client_question: '' },
+      { text: 'Question blanche', client_question: '   ' },
+      { text: 'Question non-chaîne', client_question: 42 },
+      { text: 'Question absente' },
+    ];
+    expect(getPointsWithoutClientQuestion({ points_to_confirm: points })).toEqual(points.slice(1));
+  });
+
+  it('ne retourne rien quand tous les points ont une question', () => {
+    expect(getPointsWithoutClientQuestion({ points_to_confirm: [
+      { text: 'Premier point', client_question: 'Première question ?' },
+      { text: 'Deuxième point', client_question: 'Deuxième question ?' },
+    ] })).toEqual([]);
+  });
+
+  it('retourne tous les points quand aucun n’a de question', () => {
+    const points = [
+      { text: 'Premier point', client_question: null },
+      { text: 'Deuxième point', client_question: '' },
+    ];
+    expect(getPointsWithoutClientQuestion({ points_to_confirm: points })).toEqual(points);
+  });
+
+  it('retourne un point dont le champ client_question est absent', () => {
+    const point = { text: 'Point sans champ de question' };
+    expect(getPointsWithoutClientQuestion({ points_to_confirm: [point] })).toEqual([point]);
   });
 });

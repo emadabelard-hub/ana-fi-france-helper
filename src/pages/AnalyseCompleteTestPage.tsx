@@ -7,7 +7,7 @@ import remarkGfm from 'remark-gfm';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { toServerDoc } from '@/pages/ProjectAnalysisPage';
-import { buildClientMessage } from '@/lib/btpClientMessage';
+import { buildClientMessage, getPointsWithoutClientQuestion } from '@/lib/btpClientMessage';
 
 // Page de test cachée « Analyse complète » (kind = project_docs_releve), réservée à l'administrateur.
 
@@ -377,6 +377,7 @@ function QuoteLinesSection({ data, failureCode, onCopy }: { data: any; failureCo
 
 function ClientMessageSection({ data }: { data: any }) {
   const message = buildClientMessage(data);
+  const pointsWithoutQuestion = getPointsWithoutClientQuestion(data);
   const [text, setText] = useState(message ?? '');
   const [copied, setCopied] = useState(false);
   useEffect(() => { setText(message ?? ''); setCopied(false); }, [message]);
@@ -390,6 +391,12 @@ function ClientMessageSection({ data }: { data: any }) {
           {copied && <span>Message copié</span>}
         </div>
       </>)}
+      {pointsWithoutQuestion.length > 0 && (
+        <div className="space-y-1">
+          <h3 className="text-lg font-semibold">À vérifier par vous (non envoyé à la cliente)</h3>
+          <ul className="list-disc pl-5">{pointsWithoutQuestion.map((p, i) => <li key={i}>{p.text}</li>)}</ul>
+        </div>
+      )}
     </section>
   );
 }
